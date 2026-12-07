@@ -5,7 +5,7 @@
  *  - /say <noi_dung> [giong]  : Doc len trong phong voice (mac dinh: Nam mien Bac chuan VN)
  *  - /quay [ly_do]            : Vong quay nhan pham co hieu ung quay trong chat + nut mo Vong Quay That (Wheel of Names) co pop-up & phao giay!
  *  - /khia <thanh_vien>       : Tha cau ca khia ngau nhien va doc to trong voice
- *  - /sound <hieu_ung>        : Soundboard mini (8 hieu ung phat tuc thi)
+ *  - /sound <hieu_ung>        : Soundboard 12 hieu ung meme that tu MyInstants (cache RAM phat tuc thi)
  *  - /topvoice                : Bang xep hang "Nghien Voice" hang tuan
  */
 
@@ -18,7 +18,7 @@ const {
   MessageFlags
 } = require('discord.js');
 const { spokenNameOf, nameOf, pickRandomAction } = require('./voiceLogic');
-const { SOUNDS, getSoundWav } = require('./soundboard');
+const { SOUNDS, getSoundBuffer } = require('./soundboard');
 const voiceStats = require('./voiceStats');
 const wheelWeb = require('./wheelWeb');
 
@@ -100,11 +100,11 @@ function buildCommandsJson() {
 
     new SlashCommandBuilder()
       .setName('sound')
-      .setDescription('Soundboard mini: thả hiệu ứng âm thanh cực nhanh vào phòng voice')
+      .setDescription('Soundboard 12 hiệu ứng meme thật (MyInstants) phát tức thì vào phòng voice')
       .addStringOption((opt) =>
         opt
           .setName('hieu_ung')
-          .setDescription('Chọn hiệu ứng âm thanh')
+          .setDescription('Chọn hiệu ứng âm thanh meme')
           .setRequired(true)
           .addChoices(...soundChoices)
       ),
@@ -180,7 +180,7 @@ async function handleInteraction(interaction, ctx) {
         flags: EPHEMERAL_FLAG
       });
 
-      let speakOpts = {
+      const speakOpts = {
         keepConnected: Boolean(config.stayInVoiceChannelId),
         voiceEngine: 'edge',
         explicitEdgeVoice: 'vi-VN-NamMinhNeural'
@@ -199,7 +199,7 @@ async function handleInteraction(interaction, ctx) {
       return;
     }
 
-    // 2. /quay (Vong quay that Wheel of Names + Hieu ung quay live trong chat + Pop-up)
+    // 2. /quay
     if (cmd === 'quay') {
       const reason = (interaction.options.getString('ly_do') || '').trim();
       const vc = findTargetVoiceChannel(interaction);
@@ -228,7 +228,6 @@ async function handleInteraction(interaction, ctx) {
       const winnerSpoken = spokenNames[winnerIdx];
       const winnerDisplay = nameOf(winner, null);
 
-      // Tao link Vong Quay That (Wheel of Names) co pop-up & phao giay
       const spin = wheelWeb.createSpin({
         reason: reason || 'Vòng quay nhân phẩm',
         participants: spokenNames,
@@ -245,7 +244,6 @@ async function handleInteraction(interaction, ctx) {
 
       const title = reason ? '🎡 Vòng quay may mắn: ' + reason : '🎡 Vòng quay may mắn';
 
-      // Bat dau hieu ung quay vong vong truc tiep trong Discord Embed
       const startIdx = (winnerIdx + Math.max(1, humans.length - 4)) % humans.length;
       const spinningEmbed = new EmbedBuilder()
         .setColor(0x6366f1)
@@ -259,7 +257,6 @@ async function handleInteraction(interaction, ctx) {
 
       await interaction.reply({ embeds: [spinningEmbed], components: [wheelRow] });
 
-      // Quay cham dan 4 nhip trong chat (~2.4 giay) roi chot ket qua
       const delays = [350, 450, 600, 750];
       for (let step = 1; step <= delays.length; step++) {
         await sleep(delays[step - 1]);
@@ -279,9 +276,16 @@ async function handleInteraction(interaction, ctx) {
 
       await sleep(500);
 
-      // Hien Pop-up Ket Qua Chung Cuoc trong Discord
       const participantsText = humans
-        .map((m, i) => (i === winnerIdx ? '🏆 **' : '• ') + spokenNames[i] + (i === winnerIdx ? '** ⬅️' : '') + ' (<@' + m.id + '>)')
+        .map(
+          (m, i) =>
+            (i === winnerIdx ? '🏆 **' : '• ') +
+            spokenNames[i] +
+            (i === winnerIdx ? '** ⬅️' : '') +
+            ' (<@' +
+            m.id +
+            '>)'
+        )
         .join('\n');
 
       const winnerEmbed = new EmbedBuilder()
@@ -305,10 +309,9 @@ async function handleInteraction(interaction, ctx) {
 
       await interaction.editReply({ embeds: [winnerEmbed], components: [wheelRow] }).catch(() => {});
 
-      // Phat nhac chuc mung + doc to ten nguoi trung giai trong voice
-      const tadaWav = getSoundWav('tada');
-      if (tadaWav) {
-        voiceSpeak.playBuffer(vc, tadaWav, { keepConnected: Boolean(config.stayInVoiceChannelId) });
+      const tadaBuf = await getSoundBuffer('tada');
+      if (tadaBuf) {
+        voiceSpeak.playBuffer(vc, tadaBuf, { keepConnected: Boolean(config.stayInVoiceChannelId) });
       }
 
       const speechLine = reason
@@ -364,7 +367,7 @@ async function handleInteraction(interaction, ctx) {
       return;
     }
 
-    // 4. /sound
+    // 4. /sound (12 hieu ung meme that tu MyInstants)
     if (cmd === 'sound') {
       const soundId = interaction.options.getString('hieu_ung', true);
       const info = SOUNDS[soundId];
@@ -385,23 +388,15 @@ async function handleInteraction(interaction, ctx) {
       }
 
       await interaction.reply({
-        content: '🔊 Đã thả hiệu ứng **' + info.label + '** vào phòng **' + vc.name + '**!',
+        content: '🔊 Đang thả hiệu ứng **' + info.label + '** vào phòng **' + vc.name + '**!',
         flags: EPHEMERAL_FLAG
       });
 
       console.log('[slash /sound] ' + soundId + ' -> ' + vc.name);
-      if (info.kind === 'wav') {
-        const wavBuf = getSoundWav(soundId);
-        if (wavBuf) {
-          voiceSpeak.playBuffer(vc, wavBuf, {
-            keepConnected: Boolean(config.stayInVoiceChannelId)
-          });
-        }
-      } else if (info.kind === 'tts') {
-        voiceSpeak.speak(vc, info.text, 'vi', {
-          keepConnected: Boolean(config.stayInVoiceChannelId),
-          voiceEngine: info.voiceEngine || 'edge',
-          explicitEdgeVoice: info.edgeVoice || 'vi-VN-NamMinhNeural'
+      const mp3Buf = await getSoundBuffer(soundId);
+      if (mp3Buf) {
+        voiceSpeak.playBuffer(vc, mp3Buf, {
+          keepConnected: Boolean(config.stayInVoiceChannelId)
         });
       }
       return;
