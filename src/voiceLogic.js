@@ -120,7 +120,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         user: userName,
         channel: channelName(newState)
       }),
-      speechText: spokenName + ' ' + action,
+      speechText: spokenName + ' ' + action + ' đã vào kênh',
       channelObject: newState.channel
     };
   }
@@ -135,7 +135,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         user: userName,
         channel: channelName(oldState)
       }),
-      speechText: spokenName + ' vừa rời phòng đi ' + action,
+      speechText: spokenName + ' ' + action + ' đã out kênh',
       channelObject: oldState.channel
     };
   }
@@ -152,7 +152,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         from: channelName(oldState),
         to: channelName(newState)
       }),
-      speechText: spokenName + ' chuyển phòng đi ' + action,
+      speechText: spokenName + ' ' + action + ' đã chuyển kênh',
       channelObject: newState.channel
     };
   }
