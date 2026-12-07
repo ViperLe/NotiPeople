@@ -59,6 +59,44 @@ const SOUNDS = {
   }
 };
 
+const fs = require('node:fs');
+const voiceClipPath = '/etc/secrets/notipeople-voice-clips.json';
+const voiceClipLabels = {
+  'chao-anh-em': '🎙️ Độ Mixi AI - Chào anh em',
+  'dong-du': '🎙️ Độ Mixi AI - Đông đủ rồi',
+  'tam-biet': '🎙️ Độ Mixi AI - Tạm biệt'
+};
+
+function loadVoiceClips() {
+  try {
+    if (fs.statSync(voiceClipPath).size > 400_000) {
+      throw new Error('Voice clip configuration exceeds its size limit');
+    }
+    const clips = JSON.parse(fs.readFileSync(voiceClipPath, 'utf8'));
+    const entries = Object.entries(voiceClipLabels).map(([id, label]) => {
+      const base64 = clips[id];
+      if (typeof base64 !== 'string' || base64.length > 90_000 ||
+          base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+        throw new Error('Invalid audio for ' + id);
+      }
+      const buffer = Buffer.from(base64, 'base64');
+      const isMp3 = buffer.subarray(0, 3).toString() === 'ID3' ||
+        (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0);
+      if (buffer.length < 2000 || !isMp3) throw new Error('Invalid MP3 for ' + id);
+      return { id: 'mixi-' + id, label, buffer };
+    });
+    for (const { id, label, buffer } of entries) {
+      SOUNDS[id] = { label };
+      soundCache.set(id, buffer);
+    }
+    console.log('[soundboard] Loaded ' + entries.length + ' AI voice clips.');
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn('[soundboard] ' + error.message);
+  }
+}
+
+loadVoiceClips();
+
 async function fetchMp3(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
@@ -79,9 +117,10 @@ async function fetchMp3(url) {
 
 async function getSoundBuffer(id) {
   const info = SOUNDS[id];
-  if (!info || !info.url) return null;
+  if (!info) return null;
 
   if (soundCache.has(id)) return soundCache.get(id);
+  if (!info.url) return null;
   if (inflight.has(id)) return inflight.get(id);
 
   const p = fetchMp3(info.url)
@@ -107,7 +146,7 @@ async function getSoundBuffer(id) {
 function preloadSounds() {
   Promise.allSettled(Object.keys(SOUNDS).map((id) => getSoundBuffer(id))).then((results) => {
     const ok = results.filter((r) => r.status === 'fulfilled' && r.value).length;
-    console.log('[soundboard] Da cache san ' + ok + '/' + Object.keys(SOUNDS).length + ' hieu ung MyInstants trong RAM.');
+    console.log('[soundboard] Da cache san ' + ok + '/' + Object.keys(SOUNDS).length + ' hieu ung trong RAM.');
   });
 }
 
