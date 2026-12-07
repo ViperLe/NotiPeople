@@ -1,10 +1,9 @@
 'use strict';
 
 /**
- * Doc ten thanh tieng noi & phat Soundboard trong kenh voice (toi uu do tre thap):
- * - Uu tien giong Nam mien Bac chuan Viet Nam (vi-VN-NamMinhNeural) voi dinh dang SSML chuan + escape XML.
- * - Du phong tuc thi sang Google TTS tieng Viet (100% chuan tieng Viet, khong lo lo kieu Tay).
- * - Tai TTS song song voi ket noi voice + cache RAM (LRU) + ho tro playBuffer() cho Soundboard WAV (~10ms).
+ * Doc ten thanh tieng noi & phat Soundboard trong kenh voice (toi uu do tre thap & da phong):
+ * - Uu tien giong Nam mien Bac chuan Viet Nam (vi-VN-NamMinhNeural) -> du phong Google TTS tieng Viet.
+ * - Ho tro chuyen phong muot ma giua nhieu phong Join-to-Create va chi out dung kenh trong (onlyIfChannelId).
  */
 
 const { Readable } = require('stream');
@@ -179,9 +178,23 @@ async function joinAndStay(channel) {
   }
 }
 
-function leaveGuild(guildId) {
+/**
+ * Roi khoi kenh voice. Neu truyen onlyIfChannelId, chi roi neu bot dang o DUNG kenh do
+ * (tranh ngat ket noi khi phong khac van dang hoat dong trong che do Join-to-Create da phong).
+ */
+function leaveGuild(guildId, onlyIfChannelId) {
   const d = loadDeps();
   if (!d || !guildId) return false;
+
+  const connection = d.voice.getVoiceConnection(guildId);
+  if (!connection || connection.state.status === d.voice.VoiceConnectionStatus.Destroyed) {
+    return false;
+  }
+
+  if (onlyIfChannelId && connection.joinConfig && connection.joinConfig.channelId !== onlyIfChannelId) {
+    return false;
+  }
+
   stayChannels.delete(guildId);
   const player = guildPlayers.get(guildId);
   if (player) {
@@ -189,14 +202,12 @@ function leaveGuild(guildId) {
       player.stop(true);
     } catch (_) {}
   }
-  const connection = d.voice.getVoiceConnection(guildId);
-  if (connection && connection.state.status !== d.voice.VoiceConnectionStatus.Destroyed) {
-    try {
-      connection.destroy();
-      console.log('[voice] Khong con nguoi trong phong -> bot da tu dong roi kenh voice.');
-      return true;
-    } catch (_) {}
-  }
+
+  try {
+    connection.destroy();
+    console.log('[voice] Khong con nguoi trong phong -> bot da tu dong roi kenh voice.');
+    return true;
+  } catch (_) {}
   return false;
 }
 
@@ -224,7 +235,6 @@ async function synthesizeEdge(edgeTTS, voiceName, sentence) {
   try {
     const run = async () => {
       await tts.setMetadata(voiceName, format);
-      // Truyen dinh dang prosody chuan SSML (+0%) de giong vi-VN khong bi ngat ket noi
       const { audioStream } = tts.toStream(safeText, {
         rate: '+0%',
         pitch: '+0Hz',
@@ -265,11 +275,9 @@ async function synthesizeGoogle(googleTTS, sentence, lang) {
 }
 
 function resolvePrimaryEdgeVoice(options) {
-  // Neu nguoi dung chon ro giong (VD tu lenh /say) thi dung dung giong do
   if (options && options.explicitEdgeVoice) {
     return options.explicitEdgeVoice;
   }
-  // Mac dinh: Giong Nam mien Bac chuan Viet Nam (vi-VN-NamMinhNeural)
   return 'vi-VN-NamMinhNeural';
 }
 
@@ -293,7 +301,6 @@ async function synthesizeAudio(sentence, lang, d, options) {
     }
   }
 
-  // Du phong bang Google TTS tieng Viet (100% giong Viet chuan, toc do ~200ms)
   if (d.googleTTS) {
     const buf = await synthesizeGoogle(d.googleTTS, sentence, lang || 'vi');
     cacheSet(cacheKey, buf);
@@ -305,19 +312,7 @@ async function synthesizeAudio(sentence, lang, d, options) {
 
 function enqueuePlay(channel, d, keepConnected, startedAt, audioPromise) {
   if (!keepConnected && countHumans(channel) === 0) {
-    leaveGuild(channel.guild.id);
-    return Promise.resolve(false);
-  }
-
-  let connectionPromise;
-  try {
-    const connection = connectToChannel(channel, d, keepConnected);
-    connectionPromise =
-      connection.state.status === d.voice.VoiceConnectionStatus.Ready
-        ? Promise.resolve(connection)
-        : d.voice.entersState(connection, d.voice.VoiceConnectionStatus.Ready, 10_000).then(() => connection);
-  } catch (err) {
-    console.error('[voice] Khong vao duoc kenh voice:', err && err.message ? err.message : err);
+    leaveGuild(channel.guild.id, channel.id);
     return Promise.resolve(false);
   }
 
@@ -328,7 +323,6 @@ function enqueuePlay(channel, d, keepConnected, startedAt, audioPromise) {
         d,
         keepConnected,
         startedAt,
-        connectionPromise,
         audioPromise
       })
     )
@@ -351,10 +345,11 @@ function speak(channel, text, lang = 'vi', options = {}) {
   const keepConnected = Boolean(options && options.keepConnected) || stayChannels.has(channel.guild.id);
 
   if (!keepConnected && countHumans(channel) === 0) {
-    leaveGuild(channel.guild.id);
+    leaveGuild(channel.guild.id, channel.id);
     return Promise.resolve(false);
   }
 
+  // Tai TTS ngay lap tuc (song song)
   const audioPromise = synthesizeAudio(sentence, lang, d, options).catch((err) => {
     console.error('[voice] Khong tao duoc audio TTS:', err && err.message ? err.message : err);
     return null;
@@ -374,7 +369,7 @@ function playBuffer(channel, buffer, options = {}) {
   return enqueuePlay(channel, d, keepConnected, startedAt, audioPromise);
 }
 
-async function playPrepared({ channel, d, keepConnected, startedAt, connectionPromise, audioPromise }) {
+async function playPrepared({ channel, d, keepConnected, startedAt, audioPromise }) {
   const { voice } = d;
 
   if (Date.now() - startedAt > STALE_EVENT_MS) {
@@ -382,14 +377,20 @@ async function playPrepared({ channel, d, keepConnected, startedAt, connectionPr
   }
 
   if (!keepConnected && countHumans(channel) === 0) {
-    leaveGuild(channel.guild.id);
+    leaveGuild(channel.guild.id, channel.id);
     return false;
   }
 
   let connection;
   let ttsResult;
   try {
-    [connection, ttsResult] = await Promise.all([connectionPromise, audioPromise]);
+    connection = connectToChannel(channel, d, keepConnected);
+    const readyPromise =
+      connection.state.status === voice.VoiceConnectionStatus.Ready
+        ? Promise.resolve(connection)
+        : voice.entersState(connection, voice.VoiceConnectionStatus.Ready, 10_000).then(() => connection);
+
+    [connection, ttsResult] = await Promise.all([readyPromise, audioPromise]);
   } catch (err) {
     console.error('[voice] Loi chuan bi phat voice:', err && err.message ? err.message : err);
     return false;
@@ -397,12 +398,12 @@ async function playPrepared({ channel, d, keepConnected, startedAt, connectionPr
 
   if (!connection || !ttsResult || !ttsResult.buffer) return false;
   if (!keepConnected && countHumans(channel) === 0) {
-    leaveGuild(channel.guild.id);
+    leaveGuild(channel.guild.id, channel.id);
     return false;
   }
 
   const latencyMs = Date.now() - startedAt;
-  console.log('[voice] San sang phat sau ' + latencyMs + 'ms (cache=' + ttsResult.fromCache + ')');
+  console.log('[voice] San sang phat tai "' + channel.name + '" sau ' + latencyMs + 'ms (cache=' + ttsResult.fromCache + ')');
 
   return new Promise((resolve) => {
     let player;
@@ -419,7 +420,7 @@ async function playPrepared({ channel, d, keepConnected, startedAt, connectionPr
       }
       if (!keepConnected) {
         setTimeout(() => {
-          if (countHumans(channel) === 0) leaveGuild(channel.guild.id);
+          if (countHumans(channel) === 0) leaveGuild(channel.guild.id, channel.id);
         }, 1200);
       }
       resolve(ok);

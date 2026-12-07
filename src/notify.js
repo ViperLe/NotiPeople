@@ -16,7 +16,6 @@ async function resolveNotifyChannel(guild, config) {
   if (!guild || !guild.channels) return null;
 
   if (config.notifyChannelId) {
-    // Uu tien lay tu cache de khong ton thoi gian goi REST
     const cached =
       guild.channels.cache && typeof guild.channels.cache.get === 'function'
         ? guild.channels.cache.get(config.notifyChannelId)
@@ -71,15 +70,13 @@ async function resolveNotifyChannel(guild, config) {
 }
 
 /**
- * Gui thong bao ra kenh chu + doc thanh tieng SONG SONG trong kenh voice de giam do tre toi da.
- * Khong bao gio throw: tra ve { sent, reason } de bot khong chet vi 1 su kien loi.
+ * Gui thong bao ra kenh chu + doc thanh tieng SONG SONG trong kenh voice.
  */
 async function sendVoiceNotify(options) {
   const { guild, member, result, config, speak, leave } = options;
 
   if (!guild || !result || !result.text) return { sent: false, reason: 'no-input' };
 
-  // Khoi chay giong noi NGAY LAP TUC (khong cho gui xong tin nhan chu)
   const triggerSpeak = async () => {
     if (!config.voiceSpeak) return;
 
@@ -97,11 +94,11 @@ async function sendVoiceNotify(options) {
       }
     }
 
-    // Neu khong bat truc 24/7 va nguoi cuoi cung vua roi phong -> out ngay, khong doc cho phong trong
+    // Neu nguoi cuoi cung vua roi phong -> chi out neu bot dang o DUNG phong do (tranh out nham phong khac!)
     if (!config.stayInVoiceChannelId && result.kind === 'leave' && vc && vc.members) {
       const humans = vc.members.filter((m) => m && m.user && !m.user.bot).size;
       if (humans === 0) {
-        if (typeof leave === 'function') leave(guild.id);
+        if (typeof leave === 'function') leave(guild.id, vc.id);
         return;
       }
     }
@@ -122,7 +119,6 @@ async function sendVoiceNotify(options) {
     }
   };
 
-  // Kich hoat voice song song ngay tu dau
   const speakPromise = triggerSpeak();
 
   const channel = await resolveNotifyChannel(guild, config);
