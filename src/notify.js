@@ -84,8 +84,9 @@ async function sendVoiceNotify(options) {
     }
 
     if (vc && typeof speak === 'function') {
+      const spokenLine = result.speechText ? stripMarkdown(result.speechText) : stripMarkdown(result.text);
       try {
-        speak(vc, stripMarkdown(result.text), config.voiceSpeakLang, {
+        speak(vc, spokenLine, config.voiceSpeakLang, {
           keepConnected: Boolean(config.stayInVoiceChannelId),
           voiceEngine: config.voiceEngine,
           edgeVoice: config.edgeVoice,

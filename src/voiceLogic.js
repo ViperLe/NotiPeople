@@ -2,6 +2,35 @@
 
 const { render, short } = require('./messages');
 
+const FUNNY_ACTIONS = [
+  'bốc cứt',
+  'húp nước cống',
+  'ngửi tất thối',
+  'cạp đất',
+  'chui ống cống',
+  'liếm gầm giày',
+  'uống nước rửa bát',
+  'gặm dép lào',
+  'hít mùi nách',
+  'bới thùng rác'
+];
+
+let lastActionIndex = -1;
+
+function pickRandomAction(customActions) {
+  const list =
+    Array.isArray(customActions) && customActions.length > 0
+      ? customActions
+      : FUNNY_ACTIONS;
+  if (list.length === 1) return list[0];
+  let idx = Math.floor(Math.random() * list.length);
+  if (idx === lastActionIndex) {
+    idx = (idx + 1) % list.length;
+  }
+  lastActionIndex = idx;
+  return list[idx];
+}
+
 function nameOf(member, state) {
   if (member && member.displayName) return short(member.displayName, 60);
   if (member && member.user && member.user.username) return short(member.user.username, 60);
@@ -20,7 +49,7 @@ function channelName(state) {
 
 /**
  * Phan loai 1 su kien voice.
- * Tra ve { kind: 'join'|'leave'|'move', text: '...' } hoac null neu khong can bao.
+ * Tra ve { kind: 'join'|'leave'|'move', text: '...', speechText: '...' } hoac null neu khong can bao.
  */
 function classify(oldState, newState, config, prefetchedMember) {
   const member =
@@ -44,36 +73,45 @@ function classify(oldState, newState, config, prefetchedMember) {
   const newId = (newState && newState.channelId) || null;
 
   if (!oldId && newId) {
+    const userName = nameOf(member, newState);
+    const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'join',
       text: render(config.messages.join, {
-        user: nameOf(member, newState),
+        user: userName,
         channel: channelName(newState)
       }),
+      speechText: userName + ' ' + action,
       channelObject: newState.channel
     };
   }
 
   if (oldId && !newId) {
+    const userName = nameOf(member, oldState);
+    const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'leave',
       text: render(config.messages.leave, {
-        user: nameOf(member, oldState),
+        user: userName,
         channel: channelName(oldState)
       }),
+      speechText: userName + ' vừa rời phòng đi ' + action,
       channelObject: oldState.channel
     };
   }
 
   if (oldId && newId && oldId !== newId) {
     if (!config.notifyOnMove) return null;
+    const userName = nameOf(member, newState);
+    const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'move',
       text: render(config.messages.move, {
-        user: nameOf(member, newState),
+        user: userName,
         from: channelName(oldState),
         to: channelName(newState)
       }),
+      speechText: userName + ' chuyển phòng đi ' + action,
       channelObject: newState.channel
     };
   }
@@ -89,4 +127,4 @@ function stripMarkdown(text) {
     .replace(/`/g, '');
 }
 
-module.exports = { classify, stripMarkdown, displayName, channelName, nameOf };
+module.exports = { classify, stripMarkdown, displayName, channelName, nameOf, pickRandomAction, FUNNY_ACTIONS };
