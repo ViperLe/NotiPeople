@@ -3,9 +3,16 @@
 const http = require('http');
 const { Client, GatewayIntentBits } = require('discord.js');
 const { loadConfig } = require('./config');
-const { classify, stripMarkdown } = require('./voiceLogic');
+const { classify, stripMarkdown, spokenNameOf, nameOf } = require('./voiceLogic');
 const { sendVoiceNotify } = require('./notify');
 const voiceSpeak = require('./voiceSpeak');
+
+const HYPE_MEMBER_THRESHOLD = 5;
+const MARATHON_HOURS_STEP = 2;
+
+// Theo doi cot moc 5 nguoi va thoi gian cam re voice (2 tieng+)
+const hypedChannels = new Set(); // channelId
+const voiceSessions = new Map(); // guildId:userId -> { guildId, userId, channelId, joinedAt, nextRemindHours }
 
 function die(message) {
   console.error('\n[X] ' + message + '\n');
@@ -43,6 +50,83 @@ const client = new Client({
   intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates]
 });
 
+function countHumans(channel) {
+  if (!channel || !channel.members) return 0;
+  return channel.members.filter((m) => m && m.user && !m.user.bot).size;
+}
+
+function seedExistingVoiceSessions() {
+  const now = Date.now();
+  for (const guild of client.guilds.cache.values()) {
+    for (const channel of guild.channels.cache.values()) {
+      if (!channel || typeof channel.isVoiceBased !== 'function' || !channel.isVoiceBased()) continue;
+      if (config.ignoreAfkChannel && guild.afkChannelId === channel.id) continue;
+      if (!channel.members) continue;
+
+      const humans = countHumans(channel);
+      if (humans >= HYPE_MEMBER_THRESHOLD) {
+        hypedChannels.add(channel.id);
+      }
+
+      for (const member of channel.members.values()) {
+        if (!member || !member.user || (config.ignoreBots && member.user.bot)) continue;
+        const key = guild.id + ':' + member.id;
+        if (!voiceSessions.has(key)) {
+          voiceSessions.set(key, {
+            guildId: guild.id,
+            userId: member.id,
+            channelId: channel.id,
+            joinedAt: now,
+            nextRemindHours: MARATHON_HOURS_STEP
+          });
+        }
+      }
+    }
+  }
+}
+
+async function checkVoiceMarathon() {
+  const now = Date.now();
+  for (const [key, session] of voiceSessions.entries()) {
+    const elapsedMs = now - session.joinedAt;
+    if (elapsedMs < session.nextRemindHours * 3600 * 1000) continue;
+
+    const guild = client.guilds.cache.get(session.guildId);
+    const channel = guild && guild.channels.cache.get(session.channelId);
+    const member = channel && channel.members && channel.members.get(session.userId);
+
+    if (!guild || !channel || !member) {
+      voiceSessions.delete(key);
+      continue;
+    }
+
+    const hours = session.nextRemindHours;
+    session.nextRemindHours += MARATHON_HOURS_STEP;
+
+    const userName = nameOf(member, null);
+    const spokenName = spokenNameOf(member, null, config);
+    const speechText =
+      hours === 2
+        ? spokenName + ' ngồi ' + hours + ' tiếng rồi, đứng dậy uống nước đi!'
+        : spokenName + ' cắm rễ trong phòng voice được ' + hours + ' tiếng rồi, nghỉ mắt chút đi!';
+
+    console.log('[marathon] ' + speechText);
+    await sendVoiceNotify({
+      guild,
+      member,
+      result: {
+        kind: 'marathon',
+        text: '⏰ **' + userName + '** đã cắm rễ ở **' + channel.name + '** được **' + hours + ' tiếng** rồi — nhớ đứng dậy uống nước nhé!',
+        speechText,
+        channelObject: channel
+      },
+      config,
+      speak: voiceSpeak.speak,
+      leave: voiceSpeak.leaveGuild
+    });
+  }
+}
+
 let readyLogged = false;
 async function onReady() {
   if (readyLogged) return;
@@ -50,7 +134,7 @@ async function onReady() {
   console.log('=================================================');
   console.log(' Bot da online: ' + client.user.tag);
   console.log(' Dang o trong: ' + client.guilds.cache.size + ' server');
-  console.log(' Kenh thong bao: ' + (config.notifyChannelId || ('#' + config.notifyChannelName + ' (tu dong tim)')));
+  console.log(' Kenh thong bao: ' + (config.notifyChannelId || '#' + config.notifyChannelName + ' (tu dong tim)'));
   if (config.stayInVoiceChannelId) {
     console.log(' Kenh voice truc 24/7: ' + config.stayInVoiceChannelId);
   } else {
@@ -60,14 +144,22 @@ async function onReady() {
     ' Doc ten bang giong noi: ' +
       (config.voiceSpeak
         ? voiceSpeak.isAvailable()
-          ? 'BAT (' + (voiceSpeak.hasEdgeNeural() ? 'Edge Neural: ' + config.edgeVoice : 'Google TTS') + ')'
+          ? 'BAT (' + (voiceSpeak.hasEdgeNeural() ? 'Edge Neural: ' + (config.edgeVoiceEn || 'en-US-EmmaMultilingualNeural') : 'Google TTS') + ')'
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
+  console.log(' Tinh nang tu dong: Chao VIP + Ca khia theo gio VN + Stream/Mic spam + Moc 5 nguoi & 2h');
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
   console.log('=================================================');
+
+  seedExistingVoiceSessions();
+  setInterval(() => {
+    checkVoiceMarathon().catch((err) => {
+      console.error('[marathon] Loi kiem tra:', err && err.message ? err.message : err);
+    });
+  }, 60_000);
 
   if (config.stayInVoiceChannelId && voiceSpeak.isAvailable()) {
     try {
@@ -112,6 +204,46 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
       member = await guild.members.fetch(memberId).catch(() => null);
     }
 
+    const isHuman = Boolean(member && member.user && (!config.ignoreBots || !member.user.bot));
+    const oldId = (oldState && oldState.channelId) || null;
+    const newId = (newState && newState.channelId) || null;
+
+    // Cap nhat thoi gian cam re voice (2 tieng+)
+    if (guild && memberId && isHuman) {
+      const sessionKey = guild.id + ':' + memberId;
+      if (!oldId && newId) {
+        voiceSessions.set(sessionKey, {
+          guildId: guild.id,
+          userId: memberId,
+          channelId: newId,
+          joinedAt: Date.now(),
+          nextRemindHours: MARATHON_HOURS_STEP
+        });
+      } else if (oldId && !newId) {
+        voiceSessions.delete(sessionKey);
+      } else if (oldId && newId && oldId !== newId) {
+        const existing = voiceSessions.get(sessionKey);
+        if (existing) {
+          existing.channelId = newId;
+        } else {
+          voiceSessions.set(sessionKey, {
+            guildId: guild.id,
+            userId: memberId,
+            channelId: newId,
+            joinedAt: Date.now(),
+            nextRemindHours: MARATHON_HOURS_STEP
+          });
+        }
+      }
+    }
+
+    // Reset cot moc dong nguoi khi phong giam xuong <= 2 nguoi
+    if (oldState && oldState.channel && oldId && oldId !== newId) {
+      if (countHumans(oldState.channel) <= 2) {
+        hypedChannels.delete(oldId);
+      }
+    }
+
     const result = classify(oldState, newState, config, member);
     if (!result || !result.text) return;
 
@@ -125,6 +257,30 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
       speak: voiceSpeak.speak,
       leave: voiceSpeak.leaveGuild
     });
+
+    // Kiem tra cot moc 5 nguoi soi dong
+    if ((result.kind === 'join' || result.kind === 'move') && newState && newState.channel) {
+      const vc = newState.channel;
+      const humans = countHumans(vc);
+      if (humans >= HYPE_MEMBER_THRESHOLD && !hypedChannels.has(vc.id)) {
+        hypedChannels.add(vc.id);
+        const hypeSpeech = 'Đông đủ ' + humans + ' người rồi, lên kèo thôi anh em ơi!';
+        console.log('[hype] ' + hypeSpeech);
+        await sendVoiceNotify({
+          guild,
+          member,
+          result: {
+            kind: 'hype',
+            text: '🔥 Phòng **' + vc.name + '** đã đạt **' + humans + ' người** — lên kèo thôi anh em!',
+            speechText: hypeSpeech,
+            channelObject: vc
+          },
+          config,
+          speak: voiceSpeak.speak,
+          leave: voiceSpeak.leaveGuild
+        });
+      }
+    }
   } catch (err) {
     console.error('[bot] Loi xu ly voiceStateUpdate:', err && err.message ? err.message : err);
   }
