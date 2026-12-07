@@ -32,66 +32,65 @@ const CUSTOM_VOICE_NAMES = {
   alextran5999: 'Alex'
 };
 
-// Loi chao VIP rieng cho tung thanh vien ({name}, {action})
+// Loi chao VIP phong cach vui ve "Hi anh em..." cho tung thanh vien
 const CUSTOM_VIP_GREETINGS = {
   qn_19: [
-    'Công chúa {name} đã giá lâm, cả phòng đứng dậy chào ngay!',
-    '{name} vừa bước vào kênh, thơm lừng cả phòng voice!'
+    'Hí anh em, công chúa {name} đã giá lâm, cả phòng đứng dậy chào ngay!',
+    'Hí anh em, {name} vừa bước vào kênh, thơm lừng cả phòng voice!'
   ],
   tomcuaochengaoso: [
-    'Báo động đỏ, {name} lại ló mặt vào kênh đi {action} rồi!',
-    '{name} {action} đã vào kênh, đề nghị anh em cất kỹ đồ đạc!'
+    'Ê anh em ơi, báo động đỏ, {name} lại ló mặt vào kênh đi {action} rồi!',
+    'Hí anh em, {name} {action} đã vào kênh, đề nghị anh em cất kỹ ví tiền!'
   ],
   clone12388: [
-    'Đại ca {name} {action} đã vào kênh, anh em xếp hàng điểm danh!',
-    '{name} đã xuất hiện, hôm nay có kèo {action} gì mới không?'
+    'Hí anh em, đại ca {name} {action} đã vào kênh, xếp hàng điểm danh!',
+    'Ê anh em, {name} đã xuất hiện, hôm nay có kèo {action} gì mới không?'
   ],
   tank2072: [
-    '{name} {action} đã vào kênh, chuẩn bị gánh team chưa đấy?',
-    'Trùm cuối {name} đã vào kênh, cả phòng sẵn sàng chưa?'
+    'Hí anh em, {name} {action} đã vào kênh, chuẩn bị gánh team chưa đấy?',
+    'Hí anh em, trùm cuối {name} đã vào kênh, lên kèo thôi!'
   ],
   dmt_: [
-    '{name} {action} đã vào kênh, hứa hôm nay không tấu hài nhé!',
-    '{name} đã vào kênh, không khí sắp mặn hơn nước biển rồi!'
+    'Hí anh em, {name} {action} đã vào kênh, hứa hôm nay không tấu hài nhé!',
+    'Ê anh em, {name} đã vào kênh, không khí sắp mặn hơn nước biển rồi!'
   ],
   nhonbonsai: [
-    '{name} {action} đã vào kênh, nhớ tưới cây chưa đấy?',
-    'Nghệ nhân {name} đã vào kênh, mời lên tiếng!'
+    'Hí anh em, {name} {action} đã vào kênh, nhớ tưới cây chưa đấy?',
+    'Hí anh em, nghệ nhân {name} đã vào kênh, mời lên tiếng!'
   ],
   kniviet6775: [
-    '{name} {action} đã vào kênh, nghe mùi mì tôm thơm lừng cả phòng!',
-    '{name} đã vào kênh, hôm nay ăn mì tôm trứng hay mì tôm không?'
+    'Hí anh em, {name} {action} đã vào kênh, nghe mùi mì tôm thơm lừng cả phòng!',
+    'Ê anh em, {name} đã vào kênh, hôm nay ăn mì tôm trứng hay mì tôm không?'
   ],
   hungviet3669: [
-    '{name} {action} đã vào kênh, hôm nay có kèo gì ngon không?',
-    '{name} đã có mặt tại phòng voice, anh em tiếp đón nồng nhiệt nào!'
+    'Hí anh em, {name} {action} đã vào kênh, hôm nay có kèo gì ngon không?',
+    'Hí anh em, {name} đã có mặt tại phòng voice, anh em tiếp đón nồng nhiệt nào!'
   ],
   thmthm__: [
-    '{name} {action} đã vào kênh, nghe tên thôi đã thấy uy tín rồi!',
-    '{name} đã vào kênh, phòng voice vừa tăng thêm độ mặn!'
+    'Hí anh em, {name} {action} đã vào kênh, nghe tên thôi đã thấy uy tín rồi!',
+    'Ê anh em, {name} đã vào kênh, phòng voice vừa tăng thêm độ mặn!'
   ],
   lime8468: [
-    '{name} {action} đã vào kênh, tươi mát cả phòng voice!',
-    '{name} đã vào kênh, chào mừng lên sóng!'
+    'Hí anh em, {name} {action} đã vào kênh, tươi mát cả phòng voice!',
+    'Hí anh em, {name} đã vào kênh, chào mừng lên sóng!'
   ],
   andynguyen1601: [
-    '{name} {action} đã vào kênh, chào mừng về với bản làng!',
-    '{name} đã vào kênh, sẵn sàng quẩy hết mình chưa?'
+    'Hí anh em, {name} {action} đã vào kênh, chào mừng về với bản làng!',
+    'Hí anh em, {name} đã vào kênh, sẵn sàng quẩy hết mình chưa?'
   ],
   alextran5999: [
-    '{name} {action} đã vào kênh, chào mừng về với bản làng!',
-    '{name} đã vào kênh, sẵn sàng quẩy hết mình chưa?'
+    'Hí anh em, {name} {action} đã vào kênh, chào mừng về với bản làng!',
+    'Hí anh em, {name} đã vào kênh, sẵn sàng quẩy hết mình chưa?'
   ],
   'null.zmins': [
-    '{name} {action} đã vào kênh, nghe tên đã thấy buồn cười rồi!',
-    '{name} đã vào kênh, mang tiếng cười tới cho anh em nào!'
+    'Hí anh em, {name} {action} đã vào kênh, nghe tên đã thấy buồn cười rồi!',
+    'Hí anh em, {name} đã vào kênh, mang tiếng cười tới cho anh em nào!'
   ]
 };
 
-// Theo doi cooldown bat stream va spam nut mic
-const streamCooldowns = new Map(); // userId -> timestamp
-const micToggleHistory = new Map(); // userId -> number[]
-const micSpamCooldowns = new Map(); // userId -> timestamp
+const streamCooldowns = new Map();
+const micToggleHistory = new Map();
+const micSpamCooldowns = new Map();
 
 const STREAM_COOLDOWN_MS = 30_000;
 const MIC_SPAM_WINDOW_MS = 8_000;
@@ -164,37 +163,31 @@ function buildTimeAwareGreeting(spokenName, action, nowMs) {
   const { hour, minute } = getVietnamTime(nowMs);
   const totalMin = hour * 60 + minute;
 
-  // 00:00 - 04:59: Khuya
   if (hour >= 0 && hour < 5) {
     return pickRandom([
-      spokenName + ' đã vào kênh, giờ này chưa ngủ lại lên đây ' + action + ' à?',
-      spokenName + ' đã vào kênh lúc nửa đêm, cú đêm không chịu đi ngủ à?'
+      'Hí anh em, ' + spokenName + ' đã vào kênh, giờ này chưa ngủ lại lên đây ' + action + ' à?',
+      'Ê anh em, ' + spokenName + ' đã vào kênh lúc nửa đêm, cú đêm không chịu đi ngủ à?'
     ]);
   }
-  // 05:00 - 08:30: Sang som
   if (totalMin >= 5 * 60 && totalMin <= 8 * 60 + 30) {
-    return spokenName + ' đã vào kênh, sáng sớm tinh mơ đã lên voice ' + action + ' rồi à?';
+    return 'Hí anh em, ' + spokenName + ' đã vào kênh, sáng sớm tinh mơ đã lên voice ' + action + ' rồi à?';
   }
-  // 11:30 - 13:00: Gio an trua
   if (totalMin >= 11 * 60 + 30 && totalMin <= 13 * 60) {
-    return spokenName + ' đã vào kênh, ăn cơm trưa chưa mà đã lên hóng?';
+    return 'Hí anh em, ' + spokenName + ' đã vào kênh, ăn cơm trưa chưa mà đã lên hóng?';
   }
-  // 18:00 - 19:30: Gio an toi
   if (totalMin >= 18 * 60 && totalMin <= 19 * 60 + 30) {
-    return spokenName + ' đã vào kênh, ăn cơm tối chưa mà đã vội lên voice?';
+    return 'Hí anh em, ' + spokenName + ' đã vào kênh, ăn cơm tối chưa mà đã vội lên voice?';
   }
 
   return null;
 }
 
 function buildJoinSpeech(member, spokenName, action) {
-  // 1. Ca khia theo khung gio Viet Nam (45% khi dung gio dac biet)
   const timeLine = buildTimeAwareGreeting(spokenName, action);
   if (timeLine && Math.random() < 0.45) {
     return timeLine;
   }
 
-  // 2. Loi chao VIP rieng cho tung thanh vien (45%)
   const key = memberKeyOf(member);
   const vipList = CUSTOM_VIP_GREETINGS[key];
   if (vipList && vipList.length > 0 && Math.random() < 0.45) {
@@ -203,8 +196,10 @@ function buildJoinSpeech(member, spokenName, action) {
       .replace(/\{action\}/g, action);
   }
 
-  // 3. Cu phap chuan: Ten user + hanh dong ngau nhien + da vao kenh
-  return spokenName + ' ' + action + ' đã vào kênh';
+  return pickRandom([
+    'Hí anh em, ' + spokenName + ' ' + action + ' đã vào kênh!',
+    spokenName + ' ' + action + ' đã vào kênh'
+  ]);
 }
 
 function displayName(state) {
@@ -217,10 +212,6 @@ function channelName(state) {
   return 'kenh khong xac dinh';
 }
 
-/**
- * Phan loai 1 su kien voice:
- * join, leave, move, stream (bat Share Screen), mic_spam (bam tat/mo mic lien tuc).
- */
 function classify(oldState, newState, config, prefetchedMember) {
   const member =
     prefetchedMember ||
@@ -289,12 +280,10 @@ function classify(oldState, newState, config, prefetchedMember) {
     };
   }
 
-  // Cung 1 kenh: bat qua tang bat Share Screen (Stream) hoac spam nut Mic
   if (oldId && newId && oldId === newId) {
     const now = Date.now();
     const uid = user.id || (newState && newState.id) || '';
 
-    // 1. Bat Stream (Share Screen)
     if (oldState && newState && !oldState.streaming && newState.streaming) {
       const lastStream = streamCooldowns.get(uid) || 0;
       if (now - lastStream >= STREAM_COOLDOWN_MS) {
@@ -304,13 +293,12 @@ function classify(oldState, newState, config, prefetchedMember) {
         return {
           kind: 'stream',
           text: '📺 **' + userName + '** vừa bật stream trong kênh **' + channelName(newState) + '**',
-          speechText: spokenName + ' vừa bật stream, cả phòng vào xem ngay!',
+          speechText: 'Hí anh em, ' + spokenName + ' vừa bật stream, cả phòng vào xem ngay!',
           channelObject: newState.channel
         };
       }
     }
 
-    // 2. Spam tat/mo mic lien tuc (4 lan trong 8 giay)
     if (oldState && newState && oldState.selfMute !== newState.selfMute) {
       const history = (micToggleHistory.get(uid) || []).filter((t) => now - t <= MIC_SPAM_WINDOW_MS);
       history.push(now);
@@ -325,7 +313,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         return {
           kind: 'mic_spam',
           text: '🎙️ **' + userName + '** bấm mic liên tục trong kênh **' + channelName(newState) + '**',
-          speechText: spokenName + ' bấm mic ít thôi, hỏng nút bây giờ!',
+          speechText: 'Ơ kìa ' + spokenName + ', bấm mic ít thôi, hỏng nút bây giờ!',
           channelObject: newState.channel
         };
       }

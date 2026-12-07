@@ -8,13 +8,13 @@ const { sendVoiceNotify } = require('./notify');
 const voiceSpeak = require('./voiceSpeak');
 const voiceStats = require('./voiceStats');
 const commands = require('./commands');
+const wheelWeb = require('./wheelWeb');
 
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
 
-// Theo doi cot moc 5 nguoi va phien ngoi voice (2 tieng+ va BXH tuan)
-const hypedChannels = new Set(); // channelId
-const voiceSessions = new Map(); // guildId:userId -> { guildId, userId, channelId, joinedAt, nextRemindHours, displayName, spokenName }
+const hypedChannels = new Set();
+const voiceSessions = new Map();
 
 function die(message) {
   console.error('\n[X] ' + message + '\n');
@@ -111,8 +111,8 @@ async function checkVoiceMarathon() {
     const spokenName = spokenNameOf(member, null, config);
     const speechText =
       hours === 2
-        ? spokenName + ' ngồi ' + hours + ' tiếng rồi, đứng dậy uống nước đi!'
-        : spokenName + ' cắm rễ trong phòng voice được ' + hours + ' tiếng rồi, nghỉ mắt chút đi!';
+        ? 'Hí anh em, ' + spokenName + ' ngồi ' + hours + ' tiếng rồi, đứng dậy uống nước đi!'
+        : 'Ê anh em, ' + spokenName + ' cắm rễ trong phòng voice được ' + hours + ' tiếng rồi, nghỉ mắt chút đi!';
 
     console.log('[marathon] ' + speechText);
     await sendVoiceNotify({
@@ -148,11 +148,11 @@ async function onReady() {
     ' Doc ten bang giong noi: ' +
       (config.voiceSpeak
         ? voiceSpeak.isAvailable()
-          ? 'BAT (' + (voiceSpeak.hasEdgeNeural() ? 'Edge Neural: ' + (config.edgeVoiceEn || 'en-US-EmmaMultilingualNeural') : 'Google TTS') + ')'
+          ? 'BAT (Nam mien Bac chuan VN: vi-VN-NamMinhNeural -> Google TTS vi)'
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice');
+  console.log(' Lenh Slash: /say, /quay (Wheel of Names), /khia, /sound, /topvoice');
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
@@ -212,7 +212,6 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const guild = (newState && newState.guild) || (oldState && oldState.guild);
     const memberId = (newState && newState.id) || (oldState && oldState.id);
 
-    // Khong bat intent dac quyen => neu chua co member thi lay qua REST
     let member = (newState && newState.member) || (oldState && oldState.member) || null;
     if (!member && guild && memberId) {
       member = await guild.members.fetch(memberId).catch(() => null);
@@ -222,7 +221,6 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const oldId = (oldState && oldState.channelId) || null;
     const newId = (newState && newState.channelId) || null;
 
-    // Cap nhat thoi gian cam re voice (2 tieng+) & Bang xep hang tuan (/topvoice)
     if (guild && memberId && isHuman) {
       const sessionKey = guild.id + ':' + memberId;
       const disp = nameOf(member, newState || oldState);
@@ -238,7 +236,6 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
           displayName: disp,
           spokenName: spoken
         });
-        // Nguoi dau tien vao phong trong -> cong 1 lan "Mo bat"
         if (newState && newState.channel && countHumans(newState.channel) === 1) {
           voiceStats.recordOpenRoom(guild.id, memberId, disp, spoken);
         }
@@ -271,7 +268,6 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
       }
     }
 
-    // Reset cot moc dong nguoi khi phong giam xuong <= 2 nguoi
     if (oldState && oldState.channel && oldId && oldId !== newId) {
       if (countHumans(oldState.channel) <= 2) {
         hypedChannels.delete(oldId);
@@ -292,13 +288,12 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
       leave: voiceSpeak.leaveGuild
     });
 
-    // Kiem tra cot moc 5 nguoi soi dong
     if ((result.kind === 'join' || result.kind === 'move') && newState && newState.channel) {
       const vc = newState.channel;
       const humans = countHumans(vc);
       if (humans >= HYPE_MEMBER_THRESHOLD && !hypedChannels.has(vc.id)) {
         hypedChannels.add(vc.id);
-        const hypeSpeech = 'Đông đủ ' + humans + ' người rồi, lên kèo thôi anh em ơi!';
+        const hypeSpeech = 'Hí anh em, đông đủ ' + humans + ' người rồi, lên kèo thôi anh em ơi!';
         console.log('[hype] ' + hypeSpeech);
         await sendVoiceNotify({
           guild,
@@ -328,11 +323,12 @@ client.login(config.token).catch((err) => {
   die('Khong dang nhap duoc bot: ' + msg);
 });
 
-// Mo cong HTTP health-check khi chay tren Render.com (hoac cloud co bien PORT)
+// Cong HTTP cho Render health-check + Vong Quay May Man (/wheel & /wheel/:id)
 if (process.env.PORT) {
   const port = Number(process.env.PORT) || 10000;
   http
     .createServer((req, res) => {
+      if (wheelWeb.handleHttpRequest(req, res)) return;
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(
         JSON.stringify({
@@ -343,6 +339,6 @@ if (process.env.PORT) {
       );
     })
     .listen(port, '0.0.0.0', () => {
-      console.log('[http] Health-check server dang lang nghe tai cong ' + port);
+      console.log('[http] Server dang lang nghe tai cong ' + port + ' (Health-check + /wheel)');
     });
 }

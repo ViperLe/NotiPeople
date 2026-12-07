@@ -2,21 +2,20 @@
 
 /**
  * Doc ten thanh tieng noi & phat Soundboard trong kenh voice (toi uu do tre thap):
- * - Dung Microsoft Edge Neural Multilingual (en-US-EmmaMultilingualNeural / AndrewMultilingualNeural)
- *   doc chuan Viet - Anh, on dinh tren cloud.
- * - Tai TTS ngay lap tuc song song voi ket noi voice + cache RAM (LRU) de lan sau phat tuc thi.
- * - Ho tro playBuffer() de phat Soundboard WAV trong RAM gan nhu tuc thi (~10ms).
+ * - Uu tien giong Nam mien Bac chuan Viet Nam (vi-VN-NamMinhNeural) voi dinh dang SSML chuan + escape XML.
+ * - Du phong tuc thi sang Google TTS tieng Viet (100% chuan tieng Viet, khong lo lo kieu Tay).
+ * - Tai TTS song song voi ket noi voice + cache RAM (LRU) + ho tro playBuffer() cho Soundboard WAV (~10ms).
  */
 
 const { Readable } = require('stream');
 
-let deps = null; // null = chua thu, false = thieu thu vien, object = san sang
+let deps = null;
 let queue = Promise.resolve();
-const stayChannels = new Map(); // guildId -> channel
-const guildPlayers = new Map(); // guildId -> AudioPlayer
-const audioCache = new Map(); // key -> Buffer (LRU)
-const MAX_CACHE_ENTRIES = 200;
-const EDGE_TIMEOUT_MS = 3500;
+const stayChannels = new Map();
+const guildPlayers = new Map();
+const audioCache = new Map();
+const MAX_CACHE_ENTRIES = 220;
+const EDGE_TIMEOUT_MS = 3200;
 const STALE_EVENT_MS = 8000;
 
 function loadDeps() {
@@ -69,6 +68,15 @@ function cleanSpeechText(text) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 260);
+}
+
+function escapeXmlForSsml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 function cacheGet(key) {
@@ -211,11 +219,17 @@ async function synthesizeEdge(edgeTTS, voiceName, sentence) {
   const format = voiceName.startsWith('vi-')
     ? OUTPUT_FORMAT.WEBM_24KHZ_16BIT_MONO_OPUS
     : OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
+  const safeText = escapeXmlForSsml(sentence);
 
   try {
     const run = async () => {
       await tts.setMetadata(voiceName, format);
-      const { audioStream } = tts.toStream(sentence);
+      // Truyen dinh dang prosody chuan SSML (+0%) de giong vi-VN khong bi ngat ket noi
+      const { audioStream } = tts.toStream(safeText, {
+        rate: '+0%',
+        pitch: '+0Hz',
+        volume: '+0%'
+      });
       const chunks = [];
       for await (const chunk of audioStream) {
         chunks.push(chunk);
@@ -251,12 +265,12 @@ async function synthesizeGoogle(googleTTS, sentence, lang) {
 }
 
 function resolvePrimaryEdgeVoice(options) {
-  const configured = options && options.edgeVoice;
-  const multilingual = (options && options.edgeVoiceEn) || 'en-US-EmmaMultilingualNeural';
-  if (!configured || configured === 'vi-VN-HoaiMyNeural') {
-    return multilingual;
+  // Neu nguoi dung chon ro giong (VD tu lenh /say) thi dung dung giong do
+  if (options && options.explicitEdgeVoice) {
+    return options.explicitEdgeVoice;
   }
-  return configured;
+  // Mac dinh: Giong Nam mien Bac chuan Viet Nam (vi-VN-NamMinhNeural)
+  return 'vi-VN-NamMinhNeural';
 }
 
 async function synthesizeAudio(sentence, lang, d, options) {
@@ -275,12 +289,13 @@ async function synthesizeAudio(sentence, lang, d, options) {
       cacheSet(cacheKey, buf);
       return { buffer: buf, fromCache: false };
     } catch (err) {
-      console.warn('[voice] Edge TTS (' + primaryVoice + ') cham/loi, dung Google TTS:', err && err.message ? err.message : err);
+      console.warn('[voice] Edge TTS (' + primaryVoice + ') cham/loi, chuyen nhanh sang Google TTS tieng Viet:', err && err.message ? err.message : err);
     }
   }
 
+  // Du phong bang Google TTS tieng Viet (100% giong Viet chuan, toc do ~200ms)
   if (d.googleTTS) {
-    const buf = await synthesizeGoogle(d.googleTTS, sentence, lang);
+    const buf = await synthesizeGoogle(d.googleTTS, sentence, lang || 'vi');
     cacheSet(cacheKey, buf);
     return { buffer: buf, fromCache: false };
   }
@@ -348,9 +363,6 @@ function speak(channel, text, lang = 'vi', options = {}) {
   return enqueuePlay(channel, d, keepConnected, startedAt, audioPromise);
 }
 
-/**
- * Phat truc tiep 1 Buffer WAV/MP3 (dung cho Soundboard mini ~10ms).
- */
 function playBuffer(channel, buffer, options = {}) {
   const d = loadDeps();
   if (!d || !channel || !buffer || !buffer.length) return Promise.resolve(false);

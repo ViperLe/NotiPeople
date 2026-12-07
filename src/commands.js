@@ -2,22 +2,30 @@
 
 /**
  * 5 lenh Slash tuong tac truc tiep trong voice:
- *  - /say <noi_dung> [giong]  : Doc len trong phong voice (chi nguoi go thay tin nhan xac nhan)
- *  - /quay <ly_do>            : Vong quay nhan pham tu danh sach nguoi dang trong phong voice
+ *  - /say <noi_dung> [giong]  : Doc len trong phong voice (mac dinh: Nam mien Bac chuan VN)
+ *  - /quay [ly_do]            : Vong quay nhan pham co hieu ung quay trong chat + nut mo Vong Quay That (Wheel of Names) co pop-up & phao giay!
  *  - /khia <thanh_vien>       : Tha cau ca khia ngau nhien va doc to trong voice
- *  - /sound <hieu_ung>        : Soundboard mini (ba-dum-tss, sad, airhorn, tada, votay, alert, bruh, cuoideu)
+ *  - /sound <hieu_ung>        : Soundboard mini (8 hieu ung phat tuc thi)
  *  - /topvoice                : Bang xep hang "Nghien Voice" hang tuan
  */
 
-const { SlashCommandBuilder, EmbedBuilder, MessageFlags } = require('discord.js');
+const {
+  SlashCommandBuilder,
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags
+} = require('discord.js');
 const { spokenNameOf, nameOf, pickRandomAction } = require('./voiceLogic');
 const { SOUNDS, getSoundWav } = require('./soundboard');
 const voiceStats = require('./voiceStats');
+const wheelWeb = require('./wheelWeb');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
 
 const ROAST_TEMPLATES = [
-  '{name} ơi, hôm nay trông hơi lạ, hình như mới đi {action} về đúng không?',
+  'Hí anh em, {name} ơi hôm nay trông hơi lạ, hình như mới đi {action} về đúng không?',
   'Cảnh báo toàn phòng: {name} đang có dấu hiệu tấu hài cực mạnh!',
   '{name} chơi game thì ít mà {action} thì nhiều, anh em xác nhận giúp nhé!',
   'Đề nghị {name} bớt bốc phét lại, cả phòng nghe muốn thủng màng nhĩ rồi!',
@@ -33,6 +41,10 @@ const ROAST_TEMPLATES = [
 
 function pickRandom(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 function buildCommandsJson() {
@@ -55,18 +67,19 @@ function buildCommandsJson() {
       .addStringOption((opt) =>
         opt
           .setName('giong')
-          .setDescription('Chọn giọng đọc (mặc định: Nữ AI)')
+          .setDescription('Chọn giọng đọc (mặc định: Nam miền Bắc chuẩn VN)')
           .setRequired(false)
           .addChoices(
-            { name: '👩 Giọng Nữ AI (Việt - Anh mượt)', value: 'nu' },
-            { name: '👨 Giọng Nam AI (Trầm ấm, Việt - Anh)', value: 'nam' },
-            { name: '🤖 Chị Google kinh điển', value: 'google' }
+            { name: '👨 Nam miền Bắc chuẩn VN (mặc định)', value: 'nam_vn' },
+            { name: '👩 Nữ miền Bắc chuẩn VN', value: 'nu_vn' },
+            { name: '🤖 Chị Google kinh điển', value: 'google' },
+            { name: '🌎 Song ngữ Anh - Việt', value: 'anh_viet' }
           )
       ),
 
     new SlashCommandBuilder()
       .setName('quay')
-      .setDescription('Vòng quay nhân phẩm: chọn ngẫu nhiên 1 người đang ở trong phòng voice')
+      .setDescription('Vòng quay may mắn (Wheel of Names) chọn ngẫu nhiên 1 người trong phòng voice')
       .addStringOption((opt) =>
         opt
           .setName('ly_do')
@@ -124,7 +137,6 @@ function findTargetVoiceChannel(interaction) {
   }
   const guild = interaction.guild;
   if (!guild) return null;
-  // Tim kenh voice bat ky dang co nguoi
   for (const ch of guild.channels.cache.values()) {
     if (!ch || typeof ch.isVoiceBased !== 'function' || !ch.isVoiceBased()) continue;
     if (guild.afkChannelId && ch.id === guild.afkChannelId) continue;
@@ -132,6 +144,15 @@ function findTargetVoiceChannel(interaction) {
     if (humans > 0) return ch;
   }
   return null;
+}
+
+function renderRouletteStrip(names, highlightIdx) {
+  const n = names.length;
+  if (n === 1) return '🎯 **▸ ' + names[0] + ' ◂**';
+  const prev = names[(highlightIdx - 1 + n) % n];
+  const cur = names[highlightIdx % n];
+  const next = names[(highlightIdx + 1) % n];
+  return '▫️ ' + prev + '\n🎯 **▸ ' + cur + ' ◂**\n▫️ ' + next;
 }
 
 async function handleInteraction(interaction, ctx) {
@@ -144,7 +165,7 @@ async function handleInteraction(interaction, ctx) {
     // 1. /say
     if (cmd === 'say') {
       const text = interaction.options.getString('noi_dung', true).trim();
-      const voiceChoice = interaction.options.getString('giong') || 'nu';
+      const voiceChoice = interaction.options.getString('giong') || 'nam_vn';
       const vc = findTargetVoiceChannel(interaction);
 
       if (!vc) {
@@ -159,25 +180,26 @@ async function handleInteraction(interaction, ctx) {
         flags: EPHEMERAL_FLAG
       });
 
-      const speakOpts = {
+      let speakOpts = {
         keepConnected: Boolean(config.stayInVoiceChannelId),
-        voiceEngine: voiceChoice === 'google' ? 'google' : 'edge',
-        edgeVoice:
-          voiceChoice === 'nam'
-            ? 'en-US-AndrewMultilingualNeural'
-            : 'en-US-EmmaMultilingualNeural',
-        edgeVoiceEn:
-          voiceChoice === 'nam'
-            ? 'en-US-AndrewMultilingualNeural'
-            : 'en-US-EmmaMultilingualNeural'
+        voiceEngine: 'edge',
+        explicitEdgeVoice: 'vi-VN-NamMinhNeural'
       };
+      if (voiceChoice === 'nu_vn') {
+        speakOpts.explicitEdgeVoice = 'vi-VN-HoaiMyNeural';
+      } else if (voiceChoice === 'google') {
+        speakOpts.voiceEngine = 'google';
+        delete speakOpts.explicitEdgeVoice;
+      } else if (voiceChoice === 'anh_viet') {
+        speakOpts.explicitEdgeVoice = 'en-US-AndrewMultilingualNeural';
+      }
 
       console.log('[slash /say] (' + voiceChoice + ') ' + text);
       voiceSpeak.speak(vc, text, 'vi', speakOpts);
       return;
     }
 
-    // 2. /quay
+    // 2. /quay (Vong quay that Wheel of Names + Hieu ung quay live trong chat + Pop-up)
     if (cmd === 'quay') {
       const reason = (interaction.options.getString('ly_do') || '').trim();
       const vc = findTargetVoiceChannel(interaction);
@@ -200,50 +222,109 @@ async function handleInteraction(interaction, ctx) {
         });
       }
 
-      const winner = pickRandom(humans);
-      const winnerSpoken = spokenNameOf(winner, null, config);
+      const spokenNames = humans.map((m) => spokenNameOf(m, null, config));
+      const winnerIdx = Math.floor(Math.random() * humans.length);
+      const winner = humans[winnerIdx];
+      const winnerSpoken = spokenNames[winnerIdx];
       const winnerDisplay = nameOf(winner, null);
-      const participantsText = humans
-        .map((m) => '• ' + spokenNameOf(m, null, config) + ' (<@' + m.id + '>)')
-        .join('\n');
 
-      const title = reason ? '🎰 Vòng quay nhân phẩm: ' + reason : '🎰 Vòng quay nhân phẩm';
-      const embed = new EmbedBuilder()
-        .setColor(0xffb703)
+      // Tao link Vong Quay That (Wheel of Names) co pop-up & phao giay
+      const spin = wheelWeb.createSpin({
+        reason: reason || 'Vòng quay nhân phẩm',
+        participants: spokenNames,
+        winnerIndex: winnerIdx,
+        channelName: vc.name
+      });
+
+      const wheelRow = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setLabel('🎡 Mở Vòng Quay Thật (Wheel of Names)')
+          .setStyle(ButtonStyle.Link)
+          .setURL(spin.url)
+      );
+
+      const title = reason ? '🎡 Vòng quay may mắn: ' + reason : '🎡 Vòng quay may mắn';
+
+      // Bat dau hieu ung quay vong vong truc tiep trong Discord Embed
+      const startIdx = (winnerIdx + Math.max(1, humans.length - 4)) % humans.length;
+      const spinningEmbed = new EmbedBuilder()
+        .setColor(0x6366f1)
         .setTitle(title)
         .setDescription(
-          '🏆 **Người được chọn:** <@' +
-            winner.id +
-            '> (**' +
+          '🔄 **Vòng quay đang quay tít mù...**\n\n' +
+            renderRouletteStrip(spokenNames, startIdx) +
+            '\n\n💡 *Bấm nút bên dưới để xem vòng quay tròn quay thật + pháo giấy & pop-up!*'
+        )
+        .setFooter({ text: 'Đang quay trong phòng ' + vc.name + ' (' + humans.length + ' người)...' });
+
+      await interaction.reply({ embeds: [spinningEmbed], components: [wheelRow] });
+
+      // Quay cham dan 4 nhip trong chat (~2.4 giay) roi chot ket qua
+      const delays = [350, 450, 600, 750];
+      for (let step = 1; step <= delays.length; step++) {
+        await sleep(delays[step - 1]);
+        const curIdx = (startIdx + step) % humans.length;
+        const frameEmbed = new EmbedBuilder()
+          .setColor(step % 2 === 0 ? 0xec4899 : 0x6366f1)
+          .setTitle(title)
+          .setDescription(
+            (step < delays.length ? '🔄 **Đang quay chậm dần...**' : '⚡ **Sắp dừng rồi...**') +
+              '\n\n' +
+              renderRouletteStrip(spokenNames, curIdx) +
+              '\n\n💡 *Bấm nút bên dưới để xem vòng quay tròn quay thật + pháo giấy & pop-up!*'
+          )
+          .setFooter({ text: 'Đang quay trong phòng ' + vc.name + ' (' + humans.length + ' người)...' });
+        await interaction.editReply({ embeds: [frameEmbed], components: [wheelRow] }).catch(() => {});
+      }
+
+      await sleep(500);
+
+      // Hien Pop-up Ket Qua Chung Cuoc trong Discord
+      const participantsText = humans
+        .map((m, i) => (i === winnerIdx ? '🏆 **' : '• ') + spokenNames[i] + (i === winnerIdx ? '** ⬅️' : '') + ' (<@' + m.id + '>)')
+        .join('\n');
+
+      const winnerEmbed = new EmbedBuilder()
+        .setColor(0xfacc15)
+        .setTitle('🎉 ' + title)
+        .setDescription(
+          '╔══════════════════════════╗\n' +
+            '🏆 **NGƯỜI ĐƯỢC CHỌN:**\n' +
+            '## 🎯 ' +
             winnerSpoken +
-            '**)\n\n' +
-            '**Danh sách tham gia trong ' +
-            vc.name +
-            ' (' +
+            ' (<@' +
+            winner.id +
+            '>)\n' +
+            '╚══════════════════════════╝\n\n' +
+            '**Danh sách vòng quay (' +
             humans.length +
             ' người):**\n' +
             participantsText
         )
-        .setFooter({ text: 'NotiPeople • Nhân phẩm không nói dối' });
+        .setFooter({ text: 'NotiPeople • Bấm nút bên dưới để xem lại vòng quay thật có pháo giấy!' });
 
-      await interaction.reply({ embeds: [embed] });
+      await interaction.editReply({ embeds: [winnerEmbed], components: [wheelRow] }).catch(() => {});
+
+      // Phat nhac chuc mung + doc to ten nguoi trung giai trong voice
+      const tadaWav = getSoundWav('tada');
+      if (tadaWav) {
+        voiceSpeak.playBuffer(vc, tadaWav, { keepConnected: Boolean(config.stayInVoiceChannelId) });
+      }
 
       const speechLine = reason
-        ? 'Vòng quay nhân phẩm, ' +
+        ? 'Hí anh em, vòng quay nhân phẩm, ' +
           reason +
-          '. Ba, hai, một. Xin chúc mừng ' +
+          '. Xin chúc mừng ' +
           winnerSpoken +
           ' đã trúng giải!'
-        : 'Vòng quay nhân phẩm. Ba, hai, một. Xin chúc mừng ' +
+        : 'Hí anh em, vòng quay nhân phẩm đã dừng lại. Xin chúc mừng ' +
           winnerSpoken +
           ' là người được chọn!';
 
-      console.log('[slash /quay] Winner=' + winnerDisplay + ' (' + winnerSpoken + ')');
+      console.log('[slash /quay] Winner=' + winnerDisplay + ' (' + winnerSpoken + ') URL=' + spin.url);
       voiceSpeak.speak(vc, speechLine, 'vi', {
         keepConnected: Boolean(config.stayInVoiceChannelId),
-        voiceEngine: config.voiceEngine,
-        edgeVoice: config.edgeVoiceEn || 'en-US-EmmaMultilingualNeural',
-        edgeVoiceEn: config.edgeVoiceEn || 'en-US-EmmaMultilingualNeural'
+        voiceEngine: 'edge'
       });
       return;
     }
@@ -277,9 +358,7 @@ async function handleInteraction(interaction, ctx) {
         console.log('[slash /khia] ' + roast);
         voiceSpeak.speak(vc, roast, 'vi', {
           keepConnected: Boolean(config.stayInVoiceChannelId),
-          voiceEngine: config.voiceEngine,
-          edgeVoice: config.edgeVoiceEn || 'en-US-EmmaMultilingualNeural',
-          edgeVoiceEn: config.edgeVoiceEn || 'en-US-EmmaMultilingualNeural'
+          voiceEngine: 'edge'
         });
       }
       return;
@@ -322,8 +401,7 @@ async function handleInteraction(interaction, ctx) {
         voiceSpeak.speak(vc, info.text, 'vi', {
           keepConnected: Boolean(config.stayInVoiceChannelId),
           voiceEngine: info.voiceEngine || 'edge',
-          edgeVoice: info.edgeVoice || 'en-US-EmmaMultilingualNeural',
-          edgeVoiceEn: info.edgeVoice || 'en-US-EmmaMultilingualNeural'
+          explicitEdgeVoice: info.edgeVoice || 'vi-VN-NamMinhNeural'
         });
       }
       return;
