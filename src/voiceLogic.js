@@ -267,7 +267,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         user: userName,
         channel: channelName(oldState)
       }),
-      speechText: spokenName + ' ' + action + ' đã out kênh',
+      speechText: spokenName + ' ' + action + ' đã ao kênh',
       channelObject: oldState.channel
     };
   }
