@@ -1,12 +1,13 @@
 'use strict';
 
 /**
- * 5 lenh Slash tuong tac truc tiep trong voice:
- *  - /say <noi_dung> [giong]  : Doc len trong phong voice (mac dinh: Nam mien Bac chuan VN)
- *  - /quay [ly_do]            : Vong quay nhan pham co hieu ung quay trong chat + nut mo Vong Quay That (Wheel of Names) co pop-up & phao giay!
- *  - /khia <thanh_vien>       : Tha cau ca khia ngau nhien va doc to trong voice
- *  - /sound <hieu_ung>        : Soundboard 12 hieu ung meme that tu MyInstants (cache RAM phat tuc thi)
- *  - /topvoice                : Bang xep hang "Nghien Voice" hang tuan
+ * 6 lenh Slash tuong tac truc tiep trong voice:
+ *  - /say <noi_dung> [giong]     : Doc len trong phong voice (mac dinh: Nam mien Bac chuan VN)
+ *  - /quay [ly_do]               : Vong quay may man (Wheel of Names that co pop-up & phao giay)
+ *  - /khia <thanh_vien>          : Tha cau ca khia ngau nhien va doc to trong voice
+ *  - /sound <hieu_ung>           : Soundboard 12 hieu ung meme that tu MyInstants
+ *  - /topvoice                   : Bang xep hang "Nghien Voice" hang tuan
+ *  - /tod [che_do] [thanh_vien]  : Truth or Dare 18+ bua bua (co nut bam choi lien tuc + doc voice)
  */
 
 const {
@@ -21,6 +22,7 @@ const { spokenNameOf, nameOf, pickRandomAction } = require('./voiceLogic');
 const { SOUNDS, getSoundBuffer } = require('./soundboard');
 const voiceStats = require('./voiceStats');
 const wheelWeb = require('./wheelWeb');
+const truthOrDare = require('./truthOrDare');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
 
@@ -111,7 +113,28 @@ function buildCommandsJson() {
 
     new SlashCommandBuilder()
       .setName('topvoice')
-      .setDescription('Xem bảng xếp hạng "Chúa tể cắm rễ" Nghiện Voice tuần này')
+      .setDescription('Xem bảng xếp hạng "Chúa tể cắm rễ" Nghiện Voice tuần này'),
+
+    new SlashCommandBuilder()
+      .setName('tod')
+      .setDescription('Truth or Dare 18+ bựa bựa (đọc to trong phòng voice + nút chơi tiếp)')
+      .addStringOption((opt) =>
+        opt
+          .setName('che_do')
+          .setDescription('Chọn Truth, Dare hoặc Ngẫu nhiên')
+          .setRequired(false)
+          .addChoices(
+            { name: '🎲 Ngẫu nhiên (Truth hoặc Dare)', value: 'random' },
+            { name: '🌶️ TRUTH (Thật lòng 18+ bựa)', value: 'truth' },
+            { name: '🔥 DARE (Thử thách bựa)', value: 'dare' }
+          )
+      )
+      .addUserOption((opt) =>
+        opt
+          .setName('thanh_vien')
+          .setDescription('Chọn người chơi (bỏ trống = bot chọn ngẫu nhiên trong phòng voice)')
+          .setRequired(false)
+      )
   ].map((cmd) => cmd.toJSON());
 }
 
@@ -155,8 +178,83 @@ function renderRouletteStrip(names, highlightIdx) {
   return '▫️ ' + prev + '\n🎯 **▸ ' + cur + ' ◂**\n▫️ ' + next;
 }
 
+async function sendTodCard(interaction, mode, explicitUser, ctx) {
+  const { config, voiceSpeak } = ctx;
+  const guild = interaction.guild;
+  const vc = findTargetVoiceChannel(interaction);
+
+  let targetMember = null;
+  if (explicitUser) {
+    targetMember =
+      (guild && guild.members.cache.get(explicitUser.id)) ||
+      (guild ? await guild.members.fetch(explicitUser.id).catch(() => null) : null) || {
+        id: explicitUser.id,
+        user: explicitUser,
+        displayName: explicitUser.globalName || explicitUser.username
+      };
+  } else if (vc && vc.members) {
+    const humans = Array.from(vc.members.values()).filter((m) => m && m.user && !m.user.bot);
+    if (humans.length > 0) targetMember = pickRandom(humans);
+  }
+  if (!targetMember) targetMember = interaction.member;
+
+  const targetSpoken = spokenNameOf(targetMember, null, config);
+  const targetId = targetMember && (targetMember.id || (targetMember.user && targetMember.user.id));
+
+  const picked = truthOrDare.pickTod(mode);
+  const isTruth = picked.type === 'truth';
+
+  const embed = new EmbedBuilder()
+    .setColor(isTruth ? 0xe11d48 : 0xf97316)
+    .setTitle(isTruth ? '🌶️ TRUTH 18+ BỰA — THẬT LÒNG ĐI!' : '🔥 DARE 18+ BỰA — DÁM CHƠI KHÔNG?')
+    .setDescription(
+      '🎯 **Lượt của:** ' +
+        (targetId ? '<@' + targetId + '> (**' + targetSpoken + '**)' : '**' + targetSpoken + '**') +
+        '\n\n> **' +
+        picked.prompt +
+        '**'
+    )
+    .setFooter({ text: 'NotiPeople • Bấm nút bên dưới để quay tiếp cho người ngẫu nhiên trong voice!' });
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('tod:truth').setLabel('🌶️ Tiếp Truth').setStyle(ButtonStyle.Danger),
+    new ButtonBuilder().setCustomId('tod:dare').setLabel('🔥 Tiếp Dare').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('tod:random').setLabel('🎲 Random tiếp').setStyle(ButtonStyle.Secondary)
+  );
+
+  await interaction.reply({ embeds: [embed], components: [row] });
+
+  if (vc) {
+    const prefix = isTruth
+      ? 'Hí anh em, thử thách nói thật dành cho ' + targetSpoken + '. '
+      : 'Hí anh em, thử thách dám làm dành cho ' + targetSpoken + '. ';
+    const speechLine = prefix + picked.prompt;
+    console.log('[slash /tod] (' + picked.type + ') ' + targetSpoken);
+    voiceSpeak.speak(vc, speechLine, 'vi', {
+      keepConnected: Boolean(config.stayInVoiceChannelId),
+      voiceEngine: 'edge'
+    });
+  }
+}
+
 async function handleInteraction(interaction, ctx) {
-  if (!interaction || !interaction.isChatInputCommand()) return;
+  if (!interaction) return;
+
+  // Xu ly nut bam choi tiep Truth or Dare
+  if (typeof interaction.isButton === 'function' && interaction.isButton()) {
+    const cid = interaction.customId || '';
+    if (cid.startsWith('tod:')) {
+      const mode = cid.slice(4);
+      try {
+        await sendTodCard(interaction, mode, null, ctx);
+      } catch (err) {
+        console.error('[tod button] Loi:', err && err.message ? err.message : err);
+      }
+    }
+    return;
+  }
+
+  if (!interaction.isChatInputCommand()) return;
 
   const { config, voiceSpeak, voiceSessions } = ctx;
   const cmd = interaction.commandName;
@@ -367,7 +465,7 @@ async function handleInteraction(interaction, ctx) {
       return;
     }
 
-    // 4. /sound (12 hieu ung meme that tu MyInstants)
+    // 4. /sound
     if (cmd === 'sound') {
       const soundId = interaction.options.getString('hieu_ung', true);
       const info = SOUNDS[soundId];
@@ -454,6 +552,14 @@ async function handleInteraction(interaction, ctx) {
         .setFooter({ text: '🟢 = Đang ngồi trong voice • Tự reset thứ 2 hàng tuần (giờ VN)' });
 
       await interaction.reply({ embeds: [embed] });
+      return;
+    }
+
+    // 6. /tod (Truth or Dare 18+ bua)
+    if (cmd === 'tod') {
+      const mode = interaction.options.getString('che_do') || 'random';
+      const targetUser = interaction.options.getUser('thanh_vien') || null;
+      await sendTodCard(interaction, mode, targetUser, ctx);
       return;
     }
   } catch (err) {

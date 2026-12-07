@@ -1,7 +1,7 @@
 'use strict';
 
 const http = require('http');
-const { Client, GatewayIntentBits } = require('discord.js');
+const { Client, GatewayIntentBits, ChannelType, PermissionsBitField } = require('discord.js');
 const { loadConfig } = require('./config');
 const { classify, stripMarkdown, spokenNameOf, nameOf } = require('./voiceLogic');
 const { sendVoiceNotify } = require('./notify');
@@ -13,8 +13,13 @@ const wheelWeb = require('./wheelWeb');
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
 
+// Kenh "Join to Create" (➕ Tạo Phòng Voice) va tien to phong tam
+const DEFAULT_JTC_CHANNEL_ID = '1579543554160595046';
+const TEMP_ROOM_PREFIX = '🔊 Phòng của ';
+
 const hypedChannels = new Set();
 const voiceSessions = new Map();
+const tempVoiceChannels = new Set(); // channelId cac phong Join-to-Create dang hoat dong
 
 function die(message) {
   console.error('\n[X] ' + message + '\n');
@@ -57,6 +62,93 @@ function countHumans(channel) {
   return channel.members.filter((m) => m && m.user && !m.user.bot).size;
 }
 
+function isJoinToCreateChannel(channel) {
+  if (!channel) return false;
+  const jtcId = process.env.JOIN_TO_CREATE_CHANNEL_ID || DEFAULT_JTC_CHANNEL_ID;
+  if (jtcId && channel.id === jtcId) return true;
+  const n = String(channel.name || '').toLowerCase();
+  return n.includes('tạo phòng') || n.includes('join to create');
+}
+
+function isTempVoiceChannel(channel) {
+  if (!channel) return false;
+  if (tempVoiceChannels.has(channel.id)) return true;
+  return String(channel.name || '').startsWith(TEMP_ROOM_PREFIX);
+}
+
+function scheduleCleanupTempChannel(channel, delayMs = 1500) {
+  if (!channel || !isTempVoiceChannel(channel)) return;
+  setTimeout(async () => {
+    try {
+      const fresh = channel.guild.channels.cache.get(channel.id);
+      if (!fresh) {
+        tempVoiceChannels.delete(channel.id);
+        return;
+      }
+      if (countHumans(fresh) === 0) {
+        voiceSpeak.leaveGuild(channel.guild.id);
+        await fresh.delete('Phong Join-to-Create da trong').catch(() => {});
+        tempVoiceChannels.delete(channel.id);
+        console.log('[jtc] Da xoa phong tam trong: ' + fresh.name);
+      }
+    } catch (_) {}
+  }, delayMs);
+}
+
+async function handleJoinToCreate(guild, member, jtcChannel) {
+  const spoken = spokenNameOf(member, null, config);
+  const roomName = (TEMP_ROOM_PREFIX + spoken).slice(0, 95);
+
+  try {
+    const overwrites = [
+      {
+        id: member.id,
+        allow: [
+          PermissionsBitField.Flags.ManageChannels,
+          PermissionsBitField.Flags.MoveMembers,
+          PermissionsBitField.Flags.Connect,
+          PermissionsBitField.Flags.Speak
+        ]
+      }
+    ];
+    if (client.user) {
+      overwrites.push({
+        id: client.user.id,
+        allow: [
+          PermissionsBitField.Flags.ManageChannels,
+          PermissionsBitField.Flags.Connect,
+          PermissionsBitField.Flags.Speak,
+          PermissionsBitField.Flags.ViewChannel
+        ]
+      });
+    }
+
+    const created = await guild.channels.create({
+      name: roomName,
+      type: ChannelType.GuildVoice,
+      parent: jtcChannel.parentId || undefined,
+      permissionOverwrites: overwrites,
+      reason: 'Join to Create boi ' + nameOf(member, null)
+    });
+
+    tempVoiceChannels.add(created.id);
+    console.log('[jtc] Da tao phong tam: ' + created.name + ' (' + created.id + ')');
+
+    try {
+      await member.voice.setChannel(created);
+    } catch (moveErr) {
+      console.warn(
+        '[jtc] Khong tu keo thanh vien sang phong moi (thieu quyen Move Members):',
+        moveErr && moveErr.message ? moveErr.message : moveErr
+      );
+      // Neu chua co quyen Move Members thi cho 25s de user tu bam vao phong moi, neu trong moi xoa
+      scheduleCleanupTempChannel(created, 25_000);
+    }
+  } catch (err) {
+    console.error('[jtc] Loi tao phong Join-to-Create:', err && err.message ? err.message : err);
+  }
+}
+
 function seedExistingVoiceSessions() {
   const now = Date.now();
   for (const guild of client.guilds.cache.values()) {
@@ -64,6 +156,14 @@ function seedExistingVoiceSessions() {
       if (!channel || typeof channel.isVoiceBased !== 'function' || !channel.isVoiceBased()) continue;
       if (config.ignoreAfkChannel && guild.afkChannelId === channel.id) continue;
       if (!channel.members) continue;
+
+      if (String(channel.name || '').startsWith(TEMP_ROOM_PREFIX)) {
+        tempVoiceChannels.add(channel.id);
+        if (countHumans(channel) === 0) {
+          scheduleCleanupTempChannel(channel, 3000);
+          continue;
+        }
+      }
 
       const humans = countHumans(channel);
       if (humans >= HYPE_MEMBER_THRESHOLD) {
@@ -139,11 +239,7 @@ async function onReady() {
   console.log(' Bot da online: ' + client.user.tag);
   console.log(' Dang o trong: ' + client.guilds.cache.size + ' server');
   console.log(' Kenh thong bao: ' + (config.notifyChannelId || '#' + config.notifyChannelName + ' (tu dong tim)'));
-  if (config.stayInVoiceChannelId) {
-    console.log(' Kenh voice truc 24/7: ' + config.stayInVoiceChannelId);
-  } else {
-    console.log(' Che do voice: Tu dong vao khi co nguoi, tu dong out khi phong trong');
-  }
+  console.log(' Join-to-Create: ' + (process.env.JOIN_TO_CREATE_CHANNEL_ID || DEFAULT_JTC_CHANNEL_ID));
   console.log(
     ' Doc ten bang giong noi: ' +
       (config.voiceSpeak
@@ -152,7 +248,7 @@ async function onReady() {
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Lenh Slash: /say, /quay (Wheel of Names), /khia, /sound, /topvoice');
+  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod');
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
@@ -220,13 +316,40 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const isHuman = Boolean(member && member.user && (!config.ignoreBots || !member.user.bot));
     const oldId = (oldState && oldState.channelId) || null;
     const newId = (newState && newState.channelId) || null;
+    const oldCh = oldState && oldState.channel;
+    const newCh = newState && newState.channel;
 
+    // 1. Don dep phong Join-to-Create khi nguoi cuoi cung vua roi di
+    if (oldCh && oldId && oldId !== newId && isTempVoiceChannel(oldCh)) {
+      if (countHumans(oldCh) === 0) {
+        scheduleCleanupTempChannel(oldCh, 1500);
+      }
+    }
+
+    // 2. Neu user vua vao kenh "➕ Tạo Phòng Voice" -> tu dong tao phong rieng & keo vao!
+    if (isHuman && newCh && newId !== oldId && isJoinToCreateChannel(newCh)) {
+      await handleJoinToCreate(guild, member, newCh);
+      return; // Khong doc chao o kenh cho; khi user vao phong moi se duoc chao tu dong!
+    }
+
+    // Bo qua thong bao roi kenh cho "➕ Tạo Phòng Voice"
+    if (oldCh && isJoinToCreateChannel(oldCh) && !newCh) {
+      return;
+    }
+
+    // Neu chuyen tu "➕ Tạo Phòng Voice" sang phong moi -> xem nhu 1 lan "join" vao phong moi de NotiPeople chao tu nhien!
+    let effectiveOldState = oldState;
+    if (oldCh && isJoinToCreateChannel(oldCh) && newCh) {
+      effectiveOldState = { ...oldState, channelId: null, channel: null };
+    }
+
+    // Cap nhat thoi gian cam re voice & BXH tuan (/topvoice)
     if (guild && memberId && isHuman) {
       const sessionKey = guild.id + ':' + memberId;
       const disp = nameOf(member, newState || oldState);
       const spoken = spokenNameOf(member, newState || oldState, config);
 
-      if (!oldId && newId) {
+      if ((!oldId || (oldCh && isJoinToCreateChannel(oldCh))) && newId) {
         voiceSessions.set(sessionKey, {
           guildId: guild.id,
           userId: memberId,
@@ -236,7 +359,7 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
           displayName: disp,
           spokenName: spoken
         });
-        if (newState && newState.channel && countHumans(newState.channel) === 1) {
+        if (newCh && countHumans(newCh) === 1) {
           voiceStats.recordOpenRoom(guild.id, memberId, disp, spoken);
         }
       } else if (oldId && !newId) {
@@ -262,19 +385,19 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
             spokenName: spoken
           });
         }
-        if (newState && newState.channel && countHumans(newState.channel) === 1) {
+        if (newCh && countHumans(newCh) === 1) {
           voiceStats.recordOpenRoom(guild.id, memberId, disp, spoken);
         }
       }
     }
 
-    if (oldState && oldState.channel && oldId && oldId !== newId) {
-      if (countHumans(oldState.channel) <= 2) {
+    if (oldCh && oldId && oldId !== newId) {
+      if (countHumans(oldCh) <= 2) {
         hypedChannels.delete(oldId);
       }
     }
 
-    const result = classify(oldState, newState, config, member);
+    const result = classify(effectiveOldState, newState, config, member);
     if (!result || !result.text) return;
 
     console.log('[' + result.kind + '] ' + stripMarkdown(result.text));
@@ -288,11 +411,10 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
       leave: voiceSpeak.leaveGuild
     });
 
-    if ((result.kind === 'join' || result.kind === 'move') && newState && newState.channel) {
-      const vc = newState.channel;
-      const humans = countHumans(vc);
-      if (humans >= HYPE_MEMBER_THRESHOLD && !hypedChannels.has(vc.id)) {
-        hypedChannels.add(vc.id);
+    if ((result.kind === 'join' || result.kind === 'move') && newCh) {
+      const humans = countHumans(newCh);
+      if (humans >= HYPE_MEMBER_THRESHOLD && !hypedChannels.has(newCh.id)) {
+        hypedChannels.add(newCh.id);
         const hypeSpeech = 'Hí anh em, đông đủ ' + humans + ' người rồi, lên kèo thôi anh em ơi!';
         console.log('[hype] ' + hypeSpeech);
         await sendVoiceNotify({
@@ -300,9 +422,9 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
           member,
           result: {
             kind: 'hype',
-            text: '🔥 Phòng **' + vc.name + '** đã đạt **' + humans + ' người** — lên kèo thôi anh em!',
+            text: '🔥 Phòng **' + newCh.name + '** đã đạt **' + humans + ' người** — lên kèo thôi anh em!',
             speechText: hypeSpeech,
-            channelObject: vc
+            channelObject: newCh
           },
           config,
           speak: voiceSpeak.speak,
@@ -323,7 +445,6 @@ client.login(config.token).catch((err) => {
   die('Khong dang nhap duoc bot: ' + msg);
 });
 
-// Cong HTTP cho Render health-check + Vong Quay May Man (/wheel & /wheel/:id)
 if (process.env.PORT) {
   const port = Number(process.env.PORT) || 10000;
   http
