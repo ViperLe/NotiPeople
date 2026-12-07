@@ -1,11 +1,11 @@
 'use strict';
 
 /**
- * Doc ten thanh tieng noi trong kenh voice (toi uu do tre thap):
- * - Dung Microsoft Edge Neural Multilingual (en-US-EmmaMultilingualNeural) doc chuan Viet - Anh,
- *   on dinh tren cloud (tranh loi ngat ket noi 4-10s cua vi-VN-HoaiMyNeural tren Render).
+ * Doc ten thanh tieng noi & phat Soundboard trong kenh voice (toi uu do tre thap):
+ * - Dung Microsoft Edge Neural Multilingual (en-US-EmmaMultilingualNeural / AndrewMultilingualNeural)
+ *   doc chuan Viet - Anh, on dinh tren cloud.
  * - Tai TTS ngay lap tuc song song voi ket noi voice + cache RAM (LRU) de lan sau phat tuc thi.
- * - Tai su dung AudioPlayer theo server + du phong nhanh sang Google TTS sau 3.5s.
+ * - Ho tro playBuffer() de phat Soundboard WAV trong RAM gan nhu tuc thi (~10ms).
  */
 
 const { Readable } = require('stream');
@@ -61,12 +61,6 @@ function hasEdgeNeural() {
   return Boolean(d && d.edgeTTS);
 }
 
-/**
- * Lam sach cau doc de giong Neural phat am chuan tu Viet - Anh:
- * - Bo emoji va ky tu dac biet
- * - Tach tu CamelCase (VD: NotiPeople -> Noti People)
- * - Doi dau gach duoi/gach dung thanh khoang trang
- */
 function cleanSpeechText(text) {
   return String(text || '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, ' ')
@@ -74,7 +68,7 @@ function cleanSpeechText(text) {
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 220);
+    .slice(0, 260);
 }
 
 function cacheGet(key) {
@@ -161,9 +155,6 @@ function connectToChannel(channel, d, keepConnected) {
   return connection;
 }
 
-/**
- * Cho bot vao truc san trong 1 kenh voice (giu ket noi 24/7).
- */
 async function joinAndStay(channel) {
   const d = loadDeps();
   if (!d || !channel) return false;
@@ -180,9 +171,6 @@ async function joinAndStay(channel) {
   }
 }
 
-/**
- * Roi khoi kenh voice trong server (dung khi khong con nguoi dung nao).
- */
 function leaveGuild(guildId) {
   const d = loadDeps();
   if (!d || !guildId) return false;
@@ -265,7 +253,6 @@ async function synthesizeGoogle(googleTTS, sentence, lang) {
 function resolvePrimaryEdgeVoice(options) {
   const configured = options && options.edgeVoice;
   const multilingual = (options && options.edgeVoiceEn) || 'en-US-EmmaMultilingualNeural';
-  // vi-VN-HoaiMyNeural thuong bi Bing dong ket noi tren cloud -> uu tien giong Multilingual on dinh & nhanh
   if (!configured || configured === 'vi-VN-HoaiMyNeural') {
     return multilingual;
   }
@@ -301,27 +288,12 @@ async function synthesizeAudio(sentence, lang, d, options) {
   throw new Error('Khong co bo TTS kha dung');
 }
 
-/**
- * Doc 1 cau trong kenh voice voi do tre toi thieu:
- * Bat dau tai TTS NGAY LAP TUC (truoc ca khi toi luot trong hang doi) va song song voi ket noi voice.
- */
-function speak(channel, text, lang = 'vi', options = {}) {
-  const d = loadDeps();
-  if (!d || !channel) return Promise.resolve(false);
-
-  const sentence = cleanSpeechText(text);
-  if (!sentence) return Promise.resolve(false);
-
-  const startedAt = Date.now();
-  const keepConnected = Boolean(options && options.keepConnected) || stayChannels.has(channel.guild.id);
-
-  // Kiem tra nhanh: neu phong da trong va khong truc 24/7 thi khong tai TTS
+function enqueuePlay(channel, d, keepConnected, startedAt, audioPromise) {
   if (!keepConnected && countHumans(channel) === 0) {
     leaveGuild(channel.guild.id);
     return Promise.resolve(false);
   }
 
-  // Khoi chay ket noi voice va tai audio SONG SONG ngay lap tuc
   let connectionPromise;
   try {
     const connection = connectToChannel(channel, d, keepConnected);
@@ -333,11 +305,6 @@ function speak(channel, text, lang = 'vi', options = {}) {
     console.error('[voice] Khong vao duoc kenh voice:', err && err.message ? err.message : err);
     return Promise.resolve(false);
   }
-
-  const audioPromise = synthesizeAudio(sentence, lang, d, options).catch((err) => {
-    console.error('[voice] Khong tao duoc audio TTS:', err && err.message ? err.message : err);
-    return null;
-  });
 
   queue = queue
     .then(() =>
@@ -358,10 +325,46 @@ function speak(channel, text, lang = 'vi', options = {}) {
   return queue;
 }
 
+function speak(channel, text, lang = 'vi', options = {}) {
+  const d = loadDeps();
+  if (!d || !channel) return Promise.resolve(false);
+
+  const sentence = cleanSpeechText(text);
+  if (!sentence) return Promise.resolve(false);
+
+  const startedAt = Date.now();
+  const keepConnected = Boolean(options && options.keepConnected) || stayChannels.has(channel.guild.id);
+
+  if (!keepConnected && countHumans(channel) === 0) {
+    leaveGuild(channel.guild.id);
+    return Promise.resolve(false);
+  }
+
+  const audioPromise = synthesizeAudio(sentence, lang, d, options).catch((err) => {
+    console.error('[voice] Khong tao duoc audio TTS:', err && err.message ? err.message : err);
+    return null;
+  });
+
+  return enqueuePlay(channel, d, keepConnected, startedAt, audioPromise);
+}
+
+/**
+ * Phat truc tiep 1 Buffer WAV/MP3 (dung cho Soundboard mini ~10ms).
+ */
+function playBuffer(channel, buffer, options = {}) {
+  const d = loadDeps();
+  if (!d || !channel || !buffer || !buffer.length) return Promise.resolve(false);
+
+  const startedAt = Date.now();
+  const keepConnected = Boolean(options && options.keepConnected) || stayChannels.has(channel.guild.id);
+  const audioPromise = Promise.resolve({ buffer, fromCache: true });
+
+  return enqueuePlay(channel, d, keepConnected, startedAt, audioPromise);
+}
+
 async function playPrepared({ channel, d, keepConnected, startedAt, connectionPromise, audioPromise }) {
   const { voice } = d;
 
-  // Bo qua su kien qua cu (>8s) khi nhieu nguoi vao/ra lien tuc
   if (Date.now() - startedAt > STALE_EVENT_MS) {
     return false;
   }
@@ -423,7 +426,7 @@ async function playPrepared({ channel, d, keepConnected, startedAt, connectionPr
         inputType: voice.StreamType ? voice.StreamType.Arbitrary : undefined
       });
 
-      safetyTimer = setTimeout(() => cleanup(true), 12_000);
+      safetyTimer = setTimeout(() => cleanup(true), 14_000);
       player.once(voice.AudioPlayerStatus.Idle, onIdle);
       player.once('error', onError);
       player.play(resource);
@@ -434,4 +437,13 @@ async function playPrepared({ channel, d, keepConnected, startedAt, connectionPr
   });
 }
 
-module.exports = { speak, joinAndStay, leaveGuild, countHumans, isAvailable, hasEdgeNeural, cleanSpeechText };
+module.exports = {
+  speak,
+  playBuffer,
+  joinAndStay,
+  leaveGuild,
+  countHumans,
+  isAvailable,
+  hasEdgeNeural,
+  cleanSpeechText
+};

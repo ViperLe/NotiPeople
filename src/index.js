@@ -6,13 +6,15 @@ const { loadConfig } = require('./config');
 const { classify, stripMarkdown, spokenNameOf, nameOf } = require('./voiceLogic');
 const { sendVoiceNotify } = require('./notify');
 const voiceSpeak = require('./voiceSpeak');
+const voiceStats = require('./voiceStats');
+const commands = require('./commands');
 
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
 
-// Theo doi cot moc 5 nguoi va thoi gian cam re voice (2 tieng+)
+// Theo doi cot moc 5 nguoi va phien ngoi voice (2 tieng+ va BXH tuan)
 const hypedChannels = new Set(); // channelId
-const voiceSessions = new Map(); // guildId:userId -> { guildId, userId, channelId, joinedAt, nextRemindHours }
+const voiceSessions = new Map(); // guildId:userId -> { guildId, userId, channelId, joinedAt, nextRemindHours, displayName, spokenName }
 
 function die(message) {
   console.error('\n[X] ' + message + '\n');
@@ -77,7 +79,9 @@ function seedExistingVoiceSessions() {
             userId: member.id,
             channelId: channel.id,
             joinedAt: now,
-            nextRemindHours: MARATHON_HOURS_STEP
+            nextRemindHours: MARATHON_HOURS_STEP,
+            displayName: nameOf(member, null),
+            spokenName: spokenNameOf(member, null, config)
           });
         }
       }
@@ -148,13 +152,15 @@ async function onReady() {
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Tinh nang tu dong: Chao VIP + Ca khia theo gio VN + Stream/Mic spam + Moc 5 nguoi & 2h');
+  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice');
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
   console.log('=================================================');
 
   seedExistingVoiceSessions();
+  await commands.registerCommands(client);
+
   setInterval(() => {
     checkVoiceMarathon().catch((err) => {
       console.error('[marathon] Loi kiem tra:', err && err.message ? err.message : err);
@@ -176,6 +182,14 @@ async function onReady() {
 }
 
 client.once('clientReady', onReady);
+
+client.on('interactionCreate', (interaction) => {
+  commands.handleInteraction(interaction, {
+    config,
+    voiceSpeak,
+    voiceSessions
+  });
+});
 
 client.on('error', (err) => {
   console.error('[bot] Loi ket noi:', err && err.message ? err.message : err);
@@ -208,31 +222,51 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const oldId = (oldState && oldState.channelId) || null;
     const newId = (newState && newState.channelId) || null;
 
-    // Cap nhat thoi gian cam re voice (2 tieng+)
+    // Cap nhat thoi gian cam re voice (2 tieng+) & Bang xep hang tuan (/topvoice)
     if (guild && memberId && isHuman) {
       const sessionKey = guild.id + ':' + memberId;
+      const disp = nameOf(member, newState || oldState);
+      const spoken = spokenNameOf(member, newState || oldState, config);
+
       if (!oldId && newId) {
         voiceSessions.set(sessionKey, {
           guildId: guild.id,
           userId: memberId,
           channelId: newId,
           joinedAt: Date.now(),
-          nextRemindHours: MARATHON_HOURS_STEP
+          nextRemindHours: MARATHON_HOURS_STEP,
+          displayName: disp,
+          spokenName: spoken
         });
+        // Nguoi dau tien vao phong trong -> cong 1 lan "Mo bat"
+        if (newState && newState.channel && countHumans(newState.channel) === 1) {
+          voiceStats.recordOpenRoom(guild.id, memberId, disp, spoken);
+        }
       } else if (oldId && !newId) {
-        voiceSessions.delete(sessionKey);
+        const prev = voiceSessions.get(sessionKey);
+        if (prev) {
+          voiceStats.recordSessionTime(guild.id, memberId, Date.now() - prev.joinedAt, disp, spoken);
+          voiceSessions.delete(sessionKey);
+        }
       } else if (oldId && newId && oldId !== newId) {
         const existing = voiceSessions.get(sessionKey);
         if (existing) {
           existing.channelId = newId;
+          existing.displayName = disp;
+          existing.spokenName = spoken;
         } else {
           voiceSessions.set(sessionKey, {
             guildId: guild.id,
             userId: memberId,
             channelId: newId,
             joinedAt: Date.now(),
-            nextRemindHours: MARATHON_HOURS_STEP
+            nextRemindHours: MARATHON_HOURS_STEP,
+            displayName: disp,
+            spokenName: spoken
           });
+        }
+        if (newState && newState.channel && countHumans(newState.channel) === 1) {
+          voiceStats.recordOpenRoom(guild.id, memberId, disp, spoken);
         }
       }
     }
