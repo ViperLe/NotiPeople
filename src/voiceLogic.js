@@ -15,6 +15,23 @@ const FUNNY_ACTIONS = [
   'bới thùng rác'
 ];
 
+// Anh xa username Discord (chu thuong) -> ten doc ro bang giong noi
+const CUSTOM_VOICE_NAMES = {
+  qn_19: 'Quỳnh Như',
+  tank2072: 'Bùi Lê Tuấn Anh',
+  clone12388: 'Vai Bơ',
+  kniviet6775: 'Việt Tôm mì',
+  hungviet3669: 'Nguyễn Đỗ Việt Hưng',
+  dmt_: 'Triết',
+  nhonbonsai: 'Ánh Bonsai',
+  tomcuaochengaoso: 'con chó Toàn',
+  thmthm__: 'Gót ít',
+  lime8468: 'Li me',
+  andynguyen1601: 'Alex',
+  'null.zmins': 'hehe',
+  alextran5999: 'Alex'
+};
+
 let lastActionIndex = -1;
 
 function pickRandomAction(customActions) {
@@ -35,6 +52,27 @@ function nameOf(member, state) {
   if (member && member.displayName) return short(member.displayName, 60);
   if (member && member.user && member.user.username) return short(member.user.username, 60);
   return 'Ai do (' + (state && state.id) + ')';
+}
+
+function spokenNameOf(member, state, config) {
+  const map = Object.assign(
+    {},
+    CUSTOM_VOICE_NAMES,
+    (config && config.customVoiceNames) || {}
+  );
+  const candidates = [
+    member && member.user && member.user.username,
+    member && member.displayName,
+    member && member.user && member.user.globalName
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const key = String(raw).trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(map, key)) {
+      return map[key];
+    }
+  }
+  return nameOf(member, state);
 }
 
 function displayName(state) {
@@ -74,6 +112,7 @@ function classify(oldState, newState, config, prefetchedMember) {
 
   if (!oldId && newId) {
     const userName = nameOf(member, newState);
+    const spokenName = spokenNameOf(member, newState, config);
     const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'join',
@@ -81,13 +120,14 @@ function classify(oldState, newState, config, prefetchedMember) {
         user: userName,
         channel: channelName(newState)
       }),
-      speechText: userName + ' ' + action,
+      speechText: spokenName + ' ' + action,
       channelObject: newState.channel
     };
   }
 
   if (oldId && !newId) {
     const userName = nameOf(member, oldState);
+    const spokenName = spokenNameOf(member, oldState, config);
     const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'leave',
@@ -95,7 +135,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         user: userName,
         channel: channelName(oldState)
       }),
-      speechText: userName + ' vừa rời phòng đi ' + action,
+      speechText: spokenName + ' vừa rời phòng đi ' + action,
       channelObject: oldState.channel
     };
   }
@@ -103,6 +143,7 @@ function classify(oldState, newState, config, prefetchedMember) {
   if (oldId && newId && oldId !== newId) {
     if (!config.notifyOnMove) return null;
     const userName = nameOf(member, newState);
+    const spokenName = spokenNameOf(member, newState, config);
     const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'move',
@@ -111,7 +152,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         from: channelName(oldState),
         to: channelName(newState)
       }),
-      speechText: userName + ' chuyển phòng đi ' + action,
+      speechText: spokenName + ' chuyển phòng đi ' + action,
       channelObject: newState.channel
     };
   }
@@ -127,4 +168,14 @@ function stripMarkdown(text) {
     .replace(/`/g, '');
 }
 
-module.exports = { classify, stripMarkdown, displayName, channelName, nameOf, pickRandomAction, FUNNY_ACTIONS };
+module.exports = {
+  classify,
+  stripMarkdown,
+  displayName,
+  channelName,
+  nameOf,
+  spokenNameOf,
+  pickRandomAction,
+  FUNNY_ACTIONS,
+  CUSTOM_VOICE_NAMES
+};
