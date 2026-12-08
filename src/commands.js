@@ -8,7 +8,7 @@
  *  - /sound <hieu_ung>           : Soundboard 15 hieu ung (MyInstants + custom clips)
  *  - /topvoice                   : Bang xep hang "Nghien Voice" hang tuan
  *  - /tod [che_do] [thanh_vien]  : Truth or Dare 18+ bua bua (co nut bam choi lien tuc + doc voice)
- *  - /topic [the_loai]           : Random Topic (18-24 tuoi, ca 18+ lan thuong) + chi dinh nguoi mo bat + mo Thread 24h tu huy!
+ *  - /topic [the_loai]           : Random Topic (18-24) + Vote 2 phe truc tiep (Debate) + Ghe Nong 60s phat Dare + Thread 24h!
  */
 
 const {
@@ -28,6 +28,18 @@ const truthOrDare = require('./truthOrDare');
 const randomTopic = require('./randomTopic');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
+
+// Trang thai Vote 2 Phe (Debate) va Ghe Nong 60 giay (luu trong RAM, toi da 100 phien gan nhat)
+const topicPolls = new Map(); // messageId -> { topicId, requestedCategory, votesA: Set, votesB: Set }
+const hotSeats = new Map(); // messageId -> { targetId, targetSpoken, topicTitle, expiresAt, neededForDare, passVotes: Set, dareVotes: Set, punished: boolean }
+const MAX_ACTIVE_STATES = 100;
+
+function trimMap(map) {
+  while (map.size > MAX_ACTIVE_STATES) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
 
 const ROAST_TEMPLATES = [
   'Hí anh em, {name} ơi hôm nay trông hơi lạ, hình như mới đi {action} về đúng không?',
@@ -141,7 +153,7 @@ function buildCommandsJson() {
 
     new SlashCommandBuilder()
       .setName('topic')
-      .setDescription('Random Topic (18–24 tuổi): Chủ đề nói chuyện ngẫu nhiên cả 18+ & thường')
+      .setDescription('Random Topic (18–24 tuổi): Chủ đề nói chuyện + Vote 2 phe + Ghế Nóng 60s')
       .addStringOption((opt) =>
         opt
           .setName('the_loai')
@@ -153,7 +165,7 @@ function buildCommandsJson() {
             { name: '💘 Tình yêu, Crush & Red Flag', value: 'love' },
             { name: '🌶️ 18+ Táo bạo & Thẳng thắn', value: 'nsfw18' },
             { name: '🌙 Deep Talk đêm khuya', value: 'deep' },
-            { name: '🔥 Tranh luận 2 phe (Hot Take)', value: 'debate' }
+            { name: '🔥 Tranh luận 2 phe (có Vote trực tiếp)', value: 'debate' }
           )
       )
       .addBooleanOption((opt) =>
@@ -205,25 +217,58 @@ function renderRouletteStrip(names, highlightIdx) {
   return '▫️ ' + prev + '\n🎯 **▸ ' + cur + ' ◂**\n▫️ ' + next;
 }
 
-function buildTopicEmbedAndRow(topic, requestedCategory) {
+function buildVoteBar(countA, countB) {
+  const total = countA + countB;
+  if (total === 0) {
+    return '⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜\n*(Chưa có ai vote — bấm nút 🅰️ hoặc 🅱️ bên dưới!)*';
+  }
+  const pctA = Math.round((countA / total) * 100);
+  const pctB = 100 - pctA;
+  const blocksA = Math.round((countA / total) * 10);
+  const blocksB = 10 - blocksA;
+  const bar = '🟦'.repeat(blocksA) + '🟧'.repeat(blocksB);
+  return bar + '\n🅰️ **' + pctA + '%** (' + countA + ' phiếu)  •  🅱️ **' + pctB + '%** (' + countB + ' phiếu)';
+}
+
+function buildTopicPayload(topic, requestedCategory, pollState) {
   const followUpBlock = (topic.followUps || [])
     .map((q, i) => (i === 0 ? '🔹 ' : '🔸 ') + q)
     .join('\n');
+
+  const isDebate = topic.category === 'debate' && topic.optionA && topic.optionB;
+  const countA = pollState ? pollState.votesA.size : 0;
+  const countB = pollState ? pollState.votesB.size : 0;
+
+  let desc =
+    '> **' +
+    topic.question +
+    '**\n\n' +
+    '**Gợi ý xoáy sâu (đỡ bị tịt ngòi):**\n' +
+    followUpBlock;
+
+  if (isDebate) {
+    desc +=
+      '\n\n**📊 Bình chọn 2 phe trực tiếp:**\n' +
+      '🅰️ **' +
+      topic.optionA +
+      '**  vs  🅱️ **' +
+      topic.optionB +
+      '**\n' +
+      buildVoteBar(countA, countB);
+  }
 
   const embed = new EmbedBuilder()
     .setColor(topic.meta.color)
     .setAuthor({ name: 'RANDOM TOPIC • ' + topic.meta.badge + ' (18–24 TUỔI)' })
     .setTitle('🗣️ ' + topic.title)
-    .setDescription(
-      '> **' +
-        topic.question +
-        '**\n\n' +
-        '**Gợi ý xoáy sâu (đỡ bị tịt ngòi):**\n' +
-        followUpBlock
-    )
-    .setFooter({ text: 'NotiPeople Random Topic • Bấm nút bên dưới để đổi chủ đề, chỉ định người mở bát hoặc mở Thread 24h!' });
+    .setDescription(desc)
+    .setFooter({
+      text: isDebate
+        ? 'NotiPeople • Vote 2 phe trực tiếp, bấm Ghế Nóng 60s hoặc Mở Thread 24h!'
+        : 'NotiPeople Random Topic • Đổi chủ đề, bật Ghế Nóng 60s hoặc mở Thread 24h!'
+    });
 
-  const row = new ActionRowBuilder().addComponents(
+  const mainRow = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId('topic:reroll:' + (requestedCategory || 'random'))
       .setLabel('🔄 Đổi chủ đề')
@@ -234,7 +279,7 @@ function buildTopicEmbedAndRow(topic, requestedCategory) {
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId('topic:pick:' + topic.id)
-      .setLabel('🎯 Chỉ định người mở bát')
+      .setLabel('⏱️ Ghế Nóng 60s')
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId('topic:thread:' + topic.id)
@@ -242,15 +287,97 @@ function buildTopicEmbedAndRow(topic, requestedCategory) {
       .setStyle(ButtonStyle.Secondary)
   );
 
-  return { embed, row };
+  const components = [mainRow];
+
+  if (isDebate) {
+    const labelA = ('🅰️ ' + topic.optionA + ' (' + countA + ')').slice(0, 78);
+    const labelB = ('🅱️ ' + topic.optionB + ' (' + countB + ')').slice(0, 78);
+    const voteRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('topic:vote:' + topic.id + ':A')
+        .setLabel(labelA)
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('topic:vote:' + topic.id + ':B')
+        .setLabel(labelB)
+        .setStyle(ButtonStyle.Danger),
+      new ButtonBuilder()
+        .setCustomId('topic:vote_announce:' + topic.id)
+        .setLabel('📢 Đọc kết quả Vote')
+        .setStyle(ButtonStyle.Secondary)
+    );
+    components.push(voteRow);
+  }
+
+  return { embeds: [embed], components };
+}
+
+function buildHotSeatPayload(seat) {
+  const deadlineSec = Math.floor(seat.expiresAt / 1000);
+  const passCount = seat.passVotes.size;
+  const dareCount = seat.dareVotes.size;
+
+  const statusLine = seat.punished
+    ? '🚨 **CẢ PHÒNG CHỐT PHẠT DARE!** *(Trả lời né tránh / bị bắt bài!)*'
+    : '⏱️ **Đồng hồ đếm ngược 60 giây:** hết giờ <t:' +
+      deadlineSec +
+      ':R>\n' +
+      '🗳️ *Cả phòng chấm điểm: đủ **' +
+      seat.neededForDare +
+      ' phiếu 🍅** sẽ tự động phạt ngay 1 thử thách Dare 18+!*';
+
+  const embed = new EmbedBuilder()
+    .setColor(seat.punished ? 0xe11d48 : 0xf59e0b)
+    .setTitle(seat.punished ? '🍅 GHẾ NÓNG THẤT BẠI — ĂN PHẠT DARE!' : '⏱️ GHẾ NÓNG 60 GIÂY — MỞ BÁT NGAY!')
+    .setDescription(
+      '🎯 **Người ngồi Ghế Nóng:** <@' +
+        seat.targetId +
+        '> (**' +
+        seat.targetSpoken +
+        '**)\n' +
+        (seat.topicTitle ? '🗣️ **Chủ đề:** *' + seat.topicTitle + '*\n\n' : '\n') +
+        statusLine +
+        '\n\n👍 Đạt: **' +
+        passCount +
+        '** phiếu  •  🍅 Né / Quê → Phạt Dare: **' +
+        dareCount +
+        '/' +
+        seat.neededForDare +
+        '** phiếu'
+    )
+    .setFooter({ text: 'NotiPeople • Ghế Nóng 60 giây (Trả lời thật lòng hoặc nhận phạt Dare!)' });
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('hotseat:pass')
+      .setLabel('👍 Đạt (' + passCount + ')')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(seat.punished),
+    new ButtonBuilder()
+      .setCustomId('hotseat:dare')
+      .setLabel('🍅 Né → Phạt Dare! (' + dareCount + '/' + seat.neededForDare + ')')
+      .setStyle(ButtonStyle.Danger)
+      .setDisabled(seat.punished)
+  );
+
+  return { embeds: [embed], components: [row] };
 }
 
 async function sendTopicCard(interaction, category, speakVoice, ctx) {
   const { config, voiceSpeak } = ctx;
   const topic = randomTopic.pickTopic(category);
-  const { embed, row } = buildTopicEmbedAndRow(topic, category);
+  const pollState =
+    topic.category === 'debate'
+      ? { topicId: topic.id, requestedCategory: category || 'random', votesA: new Set(), votesB: new Set() }
+      : null;
 
-  await interaction.reply({ embeds: [embed], components: [row] });
+  const payload = buildTopicPayload(topic, category, pollState);
+  const replyMsg = await interaction.reply({ ...payload, fetchReply: true });
+
+  if (pollState && replyMsg && replyMsg.id) {
+    topicPolls.set(replyMsg.id, pollState);
+    trimMap(topicPolls);
+  }
 
   if (speakVoice) {
     const vc = findTargetVoiceChannel(interaction);
@@ -258,6 +385,8 @@ async function sendTopicCard(interaction, category, speakVoice, ctx) {
       const prefix =
         topic.category === 'nsfw18'
           ? 'Hí anh em, chủ đề 18 cộng hôm nay: '
+          : topic.category === 'debate'
+          ? 'Hí anh em, kèo tranh luận 2 phe hôm nay: '
           : 'Hí anh em, chủ đề nói chuyện ngẫu nhiên hôm nay: ';
       const speechLine = prefix + topic.title + '. ' + topic.question;
       console.log('[slash /topic] (' + topic.category + ') ' + topic.title);
@@ -269,7 +398,7 @@ async function sendTopicCard(interaction, category, speakVoice, ctx) {
   }
 }
 
-async function sendTodCard(interaction, mode, explicitUser, ctx) {
+async function sendTodCard(interaction, mode, explicitUser, ctx, options = {}) {
   const { config, voiceSpeak } = ctx;
   const guild = interaction.guild;
   const vc = findTargetVoiceChannel(interaction);
@@ -294,10 +423,11 @@ async function sendTodCard(interaction, mode, explicitUser, ctx) {
 
   const picked = truthOrDare.pickTod(mode);
   const isTruth = picked.type === 'truth';
+  const customTitle = options.penaltyTitle || (isTruth ? '🌶️ TRUTH 18+ BỰA — THẬT LÒNG ĐI!' : '🔥 DARE 18+ BỰA — DÁM CHƠI KHÔNG?');
 
   const embed = new EmbedBuilder()
     .setColor(isTruth ? 0xe11d48 : 0xf97316)
-    .setTitle(isTruth ? '🌶️ TRUTH 18+ BỰA — THẬT LÒNG ĐI!' : '🔥 DARE 18+ BỰA — DÁM CHƠI KHÔNG?')
+    .setTitle(customTitle)
     .setDescription(
       '🎯 **Lượt của:** ' +
         (targetId ? '<@' + targetId + '> (**' + targetSpoken + '**)' : '**' + targetSpoken + '**') +
@@ -313,10 +443,16 @@ async function sendTodCard(interaction, mode, explicitUser, ctx) {
     new ButtonBuilder().setCustomId('tod:random').setLabel('🎲 Random tiếp').setStyle(ButtonStyle.Secondary)
   );
 
-  await interaction.reply({ embeds: [embed], components: [row] });
+  if (options.useFollowUp) {
+    await interaction.followUp({ embeds: [embed], components: [row] });
+  } else {
+    await interaction.reply({ embeds: [embed], components: [row] });
+  }
 
   if (vc) {
-    const prefix = isTruth
+    const prefix = options.penaltySpeechPrefix
+      ? options.penaltySpeechPrefix.replace(/\{name\}/g, targetSpoken)
+      : isTruth
       ? 'Hí anh em, thử thách nói thật dành cho ' + targetSpoken + '. '
       : 'Hí anh em, thử thách dám làm dành cho ' + targetSpoken + '. ';
     const speechLine = prefix + picked.prompt;
@@ -346,14 +482,108 @@ async function handleButton(interaction, ctx) {
     return;
   }
 
-  // 3. Nut chi dinh nguoi mo bat trong phong voice cho Random Topic
+  // 3. Vote 2 Phe truc tiep (Debate Poll: A / B)
+  if (cid.startsWith('topic:vote:')) {
+    const parts = cid.split(':'); // ['topic', 'vote', topicId, 'A'|'B']
+    const topicId = parts[2];
+    const side = parts[3];
+    const topic = randomTopic.getTopicById(topicId);
+    if (!topic) {
+      return interaction.reply({ content: '❌ Chủ đề bình chọn này đã hết hạn!', flags: EPHEMERAL_FLAG });
+    }
+
+    const msgId = interaction.message && interaction.message.id;
+    let poll = topicPolls.get(msgId);
+    if (!poll) {
+      poll = { topicId, requestedCategory: 'debate', votesA: new Set(), votesB: new Set() };
+      if (msgId) {
+        topicPolls.set(msgId, poll);
+        trimMap(topicPolls);
+      }
+    }
+
+    const uid = interaction.user.id;
+    if (side === 'A') {
+      if (poll.votesA.has(uid)) poll.votesA.delete(uid);
+      else {
+        poll.votesB.delete(uid);
+        poll.votesA.add(uid);
+      }
+    } else if (side === 'B') {
+      if (poll.votesB.has(uid)) poll.votesB.delete(uid);
+      else {
+        poll.votesA.delete(uid);
+        poll.votesB.add(uid);
+      }
+    }
+
+    const updated = buildTopicPayload(topic, poll.requestedCategory, poll);
+    await interaction.update(updated);
+    return;
+  }
+
+  // 4. Nut chot keo & doc to ket qua Vote 2 Phe len phong voice
+  if (cid.startsWith('topic:vote_announce:')) {
+    const topicId = cid.slice('topic:vote_announce:'.length);
+    const topic = randomTopic.getTopicById(topicId);
+    const msgId = interaction.message && interaction.message.id;
+    const poll = topicPolls.get(msgId);
+
+    const countA = poll ? poll.votesA.size : 0;
+    const countB = poll ? poll.votesB.size : 0;
+    const total = countA + countB;
+
+    if (!topic || total === 0) {
+      return interaction.reply({
+        content: '📊 Chưa có ai bấm vote phe A hay phe B cả — anh em vote trước rồi bấm đọc kết quả nhé!',
+        flags: EPHEMERAL_FLAG
+      });
+    }
+
+    const pctA = Math.round((countA / total) * 100);
+    const pctB = 100 - pctA;
+    const winnerText =
+      countA > countB
+        ? 'Phe A (' + topic.optionA + ') đang áp đảo với ' + pctA + ' phần trăm!'
+        : countB > countA
+        ? 'Phe B (' + topic.optionB + ') đang áp đảo với ' + pctB + ' phần trăm!'
+        : 'Hai phe đang hòa nhau căng đét 50 50!';
+
+    await interaction.reply({
+      content:
+        '📢 **Kết quả Vote 2 phe — ' +
+        topic.title +
+        '**\n' +
+        buildVoteBar(countA, countB) +
+        '\n🏆 **' +
+        winnerText +
+        '**'
+    });
+
+    const vc = findTargetVoiceChannel(interaction);
+    if (vc) {
+      const speech =
+        'Hí anh em, chốt kết quả bình chọn: ' +
+        winnerText +
+        ' Tổng cộng có ' +
+        total +
+        ' anh em tham gia bỏ phiếu!';
+      voiceSpeak.speak(vc, speech, 'vi', {
+        keepConnected: Boolean(config.stayInVoiceChannelId),
+        voiceEngine: 'edge'
+      });
+    }
+    return;
+  }
+
+  // 5. Ghe Nong 60 giay (Chi dinh nguoi mo bat + Ban giam khao cham Dat / Phat Dare!)
   if (cid.startsWith('topic:pick:')) {
     const topicId = cid.slice('topic:pick:'.length);
     const topic = randomTopic.getTopicById(topicId);
     const vc = findTargetVoiceChannel(interaction);
     if (!vc) {
       return interaction.reply({
-        content: '❌ Hiện không có ai trong phòng voice để chỉ định mở bát!',
+        content: '❌ Hiện không có ai trong phòng voice để đưa lên Ghế Nóng 60 giây!',
         flags: EPHEMERAL_FLAG
       });
     }
@@ -368,25 +598,31 @@ async function handleButton(interaction, ctx) {
     }
     const chosen = pickRandom(humans);
     const spoken = spokenNameOf(chosen, null, config);
-    const titlePart = topic ? ' cho chủ đề **"' + topic.title + '"**' : '';
+    const neededForDare = humans.length >= 3 ? 2 : 1;
 
-    await interaction.reply({
-      content:
-        '🎯 **Người mở bát phát biểu trước' +
-        titlePart +
-        ':** <@' +
-        chosen.id +
-        '> (**' +
-        spoken +
-        '**) — lên mic ngay nào!'
-    });
+    const seat = {
+      targetId: chosen.id,
+      targetSpoken: spoken,
+      topicTitle: topic ? topic.title : '',
+      expiresAt: Date.now() + 60_000,
+      neededForDare,
+      passVotes: new Set(),
+      dareVotes: new Set(),
+      punished: false
+    };
+
+    const replyMsg = await interaction.reply({ ...buildHotSeatPayload(seat), fetchReply: true });
+    if (replyMsg && replyMsg.id) {
+      hotSeats.set(replyMsg.id, seat);
+      trimMap(hotSeats);
+    }
 
     const speech =
-      'Hí anh em, lượt mở bát rơi trúng ' +
+      'Hí anh em, ghế nóng 60 giây rơi trúng ' +
       spoken +
       '! Mời ' +
       spoken +
-      ' mở mic phát biểu trước đi nào!';
+      ' trả lời thẳng trong 60 giây, trả lời né tránh là cả phòng bấm phạt Dare ngay nhé!';
     voiceSpeak.speak(vc, speech, 'vi', {
       keepConnected: Boolean(config.stayInVoiceChannelId),
       voiceEngine: 'edge'
@@ -394,7 +630,60 @@ async function handleButton(interaction, ctx) {
     return;
   }
 
-  // 4. Nut mo Thread ban luan tu huy sau 24h (tinh nang hay tu hooti-tamsu-bot!)
+  // 6. Cham diem Ghe Nong 60 giay (👍 Dat / 🍅 Ne -> Phat Dare tu dong!)
+  if (cid === 'hotseat:pass' || cid === 'hotseat:dare') {
+    const msgId = interaction.message && interaction.message.id;
+    const seat = hotSeats.get(msgId);
+    if (!seat) {
+      return interaction.reply({
+        content: '⏱️ Phiên Ghế Nóng này đã kết thúc rồi, bấm nút **⏱️ Ghế Nóng 60s** để quay người mới nhé!',
+        flags: EPHEMERAL_FLAG
+      });
+    }
+    if (seat.punished) {
+      return interaction.reply({
+        content: '🍅 Người này đã bị chốt phạt Dare rồi!',
+        flags: EPHEMERAL_FLAG
+      });
+    }
+
+    const uid = interaction.user.id;
+    if (cid === 'hotseat:pass') {
+      seat.dareVotes.delete(uid);
+      if (seat.passVotes.has(uid)) seat.passVotes.delete(uid);
+      else seat.passVotes.add(uid);
+      await interaction.update(buildHotSeatPayload(seat));
+      return;
+    }
+
+    // Vote 🍅 Phat Dare!
+    seat.passVotes.delete(uid);
+    if (seat.dareVotes.has(uid)) seat.dareVotes.delete(uid);
+    else seat.dareVotes.add(uid);
+
+    const triggerDare = seat.dareVotes.size >= seat.neededForDare;
+    if (triggerDare) {
+      seat.punished = true;
+    }
+
+    await interaction.update(buildHotSeatPayload(seat));
+
+    if (triggerDare) {
+      const targetUser = await interaction.client.users.fetch(seat.targetId).catch(() => ({
+        id: seat.targetId,
+        username: seat.targetSpoken,
+        globalName: seat.targetSpoken
+      }));
+      await sendTodCard(interaction, 'dare', targetUser, ctx, {
+        useFollowUp: true,
+        penaltyTitle: '🍅 PHẠT DARE GHẾ NÓNG — BỊ CẢ PHÒNG BẮT BÀI!',
+        penaltySpeechPrefix: 'Ối giời ơi, {name} bị cả phòng bấm cà chua phạt Dare rồi! Thử thách phạt dành cho {name}: '
+      });
+    }
+    return;
+  }
+
+  // 7. Nut mo Thread ban luan tu huy sau 24h
   if (cid.startsWith('topic:thread:')) {
     const topicId = cid.slice('topic:thread:'.length);
     const topic = randomTopic.getTopicById(topicId);
@@ -411,7 +700,7 @@ async function handleButton(interaction, ctx) {
     try {
       const thread = await ch.threads.create({
         name: threadName,
-        autoArchiveDuration: 1440, // 24h
+        autoArchiveDuration: 1440,
         type: ChannelType.PublicThread,
         reason: 'Random Topic Thread 24h boi NotiPeople'
       });
@@ -772,7 +1061,7 @@ async function handleInteraction(interaction, ctx) {
       return;
     }
 
-    // 7. /topic (Random Topic 18-24 tuoi: ca 18+ & thuong)
+    // 7. /topic (Random Topic 18-24 + Vote 2 phe + Ghe Nong 60s)
     if (cmd === 'topic') {
       const category = interaction.options.getString('the_loai') || 'random';
       const speakOpt = interaction.options.getBoolean('doc_voice');

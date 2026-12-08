@@ -2,7 +2,7 @@
 
 /**
  * Random Topic cho Gen Z (18-24 tuoi): bao gom ca chu de 18+ tao bao & doi song / tinh yeu / deep talk / tranh luan 2 phe.
- * Chong lap chu de (avoid recent history) + co san 2 cau hoi xoáy phu de phong voice khong bao gio bi tit ngoi!
+ * Cac chu de tranh luan (debate) co san optionA / optionB de hien nut Vote 2 phe truc tiep!
  */
 
 const CATEGORIES = {
@@ -442,11 +442,13 @@ const TOPICS = [
     ]
   },
 
-  // ================= DEBATE / HOT TAKE =================
+  // ================= DEBATE / HOT TAKE (co optionA & optionB de Vote 2 phe!) =================
   {
     id: 'debate_01',
     category: 'debate',
     title: 'Lương 35 triệu việc cực chán vs Lương 13 triệu đúng đam mê',
+    optionA: 'Lương 35tr việc chán',
+    optionB: 'Lương 13tr đúng đam mê',
     question: 'Chia 2 phe tranh luận gắt! Phe A: Lương 35 triệu nhưng ngày nào đi làm cũng chán, sếp khó tính. Phe B: Lương 13 triệu nhưng làm đúng nghề yêu thích, đồng nghiệp siêu vui. Bạn chọn phe nào?',
     followUps: [
       'Ở tuổi 22 thì chọn cày tiền trước hay chọn môi trường học hỏi trước?',
@@ -457,6 +459,8 @@ const TOPICS = [
     id: 'debate_02',
     category: 'debate',
     title: 'Yêu người cực giàu nhưng bận cả tuần vs Người bình thường luôn bên cạnh',
+    optionA: 'Giàu nhưng bận cả tuần',
+    optionB: 'Bình thường luôn ở cạnh',
     question: 'Nói thật không thảo mai! Phe A: Người yêu cực giàu, chiều tiền bạc nhưng 1 tuần chỉ gặp được 1 buổi. Phe B: Tài chính bình thường nhưng lúc nào bạn cần cũng có mặt. Chọn ngay!',
     followUps: [
       'Tiền có mua được cảm giác an toàn trong tình yêu không?',
@@ -467,6 +471,8 @@ const TOPICS = [
     id: 'debate_03',
     category: 'debate',
     title: '10 tỷ ngay lập tức NHƯNG cấm dùng Internet & Smartphone 5 năm',
+    optionA: 'Lấy 10 tỷ & bỏ mạng 5 năm',
+    optionB: 'Giữ Internet & Smartphone',
     question: 'Kèo thơm hay kèo bẫy? Nhận ngay 10 tỷ tiền mặt nhưng 5 năm tới chỉ được dùng điện thoại cục gạch, cấm Internet, cấm game, cấm mạng xã hội — bạn có ký hợp đồng không?',
     followUps: [
       'Với 10 tỷ mà không có mạng, bạn sẽ giết thời gian 5 năm đó bằng cách nào?',
@@ -477,6 +483,8 @@ const TOPICS = [
     id: 'debate_04',
     category: 'debate',
     title: 'Đọc được suy nghĩ người khác vs Quay ngược thời gian 5 phút',
+    optionA: 'Đọc suy nghĩ người khác',
+    optionB: 'Tua ngược thời gian 5p',
     question: 'Chọn 1 siêu năng lực cho tuổi 18–24: Đọc được suy nghĩ thật của người đối diện (cả crush lẫn sếp) HAY Tua ngược thời gian tối đa 5 phút mỗi ngày?',
     followUps: [
       'Đọc suy nghĩ người yêu có làm bạn hạnh phúc hơn hay chia tay sớm hơn?',
@@ -487,6 +495,8 @@ const TOPICS = [
     id: 'debate_05',
     category: 'debate',
     title: 'Sống chung với bố mẹ để tiết kiệm vs Ra ở riêng tự do nhưng tốn kém',
+    optionA: 'Ở với bố mẹ tiết kiệm',
+    optionB: 'Ra ở riêng tự do 100%',
     question: 'Ra trường đi làm ở cùng thành phố với gia đình: ở với bố mẹ tiết kiệm được chục triệu/tháng nhưng bị quản giờ giấc; ra ở riêng tự do 100% nhưng cuối tháng ăn mì tôm. Chọn phe nào?',
     followUps: [
       'Tự do đáng giá bao nhiêu tiền một tháng đối với bạn?',
@@ -497,7 +507,9 @@ const TOPICS = [
     id: 'debate_06',
     category: 'debate',
     title: 'Bạn thân mượn tiền: Cho mượn giữ tình hay Từ chối để giữ bạn?',
-    question: 'Kinh nghiệm xương máu tuổi 20+: Thằng bạn thân hỏi mượn một khoản kha khá — bạn sẽ cho mượn, cho mượn 1 phần trong khả năng mất được, hay từ chối thẳng?',
+    optionA: 'Cho mượn (trong khả năng)',
+    optionB: 'Từ chối thẳng để giữ bạn',
+    question: 'Kinh nghiệm xương máu tuổi 20+: Thằng bạn thân hỏi mượn một khoản kha khá — bạn sẽ cho mượn trong khả năng mất được, hay từ chối thẳng để khỏi sứt mẻ tình cảm?',
     followUps: [
       'Số tiền lớn nhất bạn từng cho bạn mượn mà chưa đòi được là bao nhiêu?',
       'Cách đòi nợ bạn thân tinh tế mà không mất lòng nhất là gì?'
@@ -507,6 +519,8 @@ const TOPICS = [
     id: 'debate_07',
     category: 'debate',
     title: 'Hôn nhân hay Độc thân tự do cả đời?',
+    optionA: 'Kết hôn lập gia đình',
+    optionB: 'Độc thân tự do cả đời',
     question: 'Xu hướng Gen Z ngày càng ngại cưới, ngại sinh con — theo bạn, lấy vợ/lấy chồng là cột mốc cần có hay độc thân giàu có đi du lịch khắp nơi sướng hơn?',
     followUps: [
       'Nỗi sợ lớn nhất của bạn về chuyện kết hôn là gì (tài chính, ngoại tình hay mất tự do)?',
@@ -517,6 +531,8 @@ const TOPICS = [
     id: 'debate_08',
     category: 'debate',
     title: 'Quen người giống hệt tính mình vs Trái ngược hoàn toàn',
+    optionA: 'Giống hệt tính mình',
+    optionB: 'Trái ngược để bù trừ',
     question: 'Hai đứa cùng nóng tính / cùng nhây lầy thì vui hay dễ nổ tung? Còn một đứa nói nhiều một đứa ít nói thì bù trừ hay lệch sóng?',
     followUps: [
       'Tính cách nào của bản thân mà bạn THẤY MAY nếu người yêu KHÔNG giống mình?',
