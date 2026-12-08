@@ -9,6 +9,7 @@ const voiceSpeak = require('./voiceSpeak');
 const voiceStats = require('./voiceStats');
 const commands = require('./commands');
 const wheelWeb = require('./wheelWeb');
+const roomPanel = require('./roomPanel');
 
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
@@ -16,7 +17,8 @@ const MARATHON_HOURS_STEP = 2;
 // Cac kenh voice co dinh KHONG BAO GIO bi xoa tu dong
 const PROTECTED_VC_IDS = new Set([
   '1558759182973403139', // General
-  '1579791314432692286' // Join to Create (ChannelBot)
+  '1579791314432692286', // Join to Create (ChannelBot)
+  '1579797850194448515' // AFK
 ]);
 const JTC_VOICE_CATEGORY_ID = '1558759182973403137'; // Voice Channels category
 
@@ -159,6 +161,7 @@ function scheduleDeleteEmptyTempVc(channel, delayMs = 2500) {
         voiceSpeak.leaveGuild(fresh.guild.id, fresh.id);
         await fresh.delete('Tu dong xoa phong voice tam khi khong con nguoi dung nao').catch(() => {});
         hypedChannels.delete(fresh.id);
+        roomPanel.clearRoom(fresh.id);
         console.log('[cleanup] Da tu dong xoa phong voice trong: ' + fresh.name + ' (' + fresh.id + ')');
       }
     } catch (_) {}
@@ -275,14 +278,16 @@ async function onReady() {
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic');
+  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic, /roompanel');
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
   console.log('=================================================');
 
   seedExistingVoiceSessions();
+  roomPanel.seedExistingRooms(client);
   await commands.registerCommands(client);
+  await roomPanel.ensurePanelInChannel(client);
 
   setInterval(() => {
     checkVoiceMarathon().catch((err) => {
@@ -349,9 +354,10 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const oldCh = oldState && oldState.channel;
     const newCh = newState && newState.channel;
 
-    // Neu co nguoi vao lai phong tam -> huy lenh hen gio xoa
+    // Neu co nguoi vao lai phong tam -> huy lenh hen gio xoa & theo doi chu phong
     if (isHuman && newCh && isAutoDeletableTempVc(newCh)) {
       cancelDeleteTempVc(newCh.id);
+      roomPanel.trackRoomJoin(newCh, member);
     }
 
     // Neu nguoi cuoi cung vua roi khoi 1 phong tam -> bot out ngay lap tuc & tu dong xoa phong sau 2.5s neu van trong!

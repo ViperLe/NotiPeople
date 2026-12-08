@@ -27,6 +27,7 @@ const voiceStats = require('./voiceStats');
 const wheelWeb = require('./wheelWeb');
 const truthOrDare = require('./truthOrDare');
 const randomTopic = require('./randomTopic');
+const roomPanel = require('./roomPanel');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
 
@@ -207,7 +208,11 @@ function buildCommandsJson() {
           .setName('doc_voice')
           .setDescription('Đọc to chủ đề vào phòng voice? (mặc định: Có)')
           .setRequired(false)
-      )
+      ),
+
+    new SlashCommandBuilder()
+      .setName('roompanel')
+      .setDescription('Đăng hoặc làm mới bảng điều khiển 15 nút chỉnh phòng Voice')
   ].map((cmd) => cmd.toJSON());
 }
 
@@ -788,6 +793,11 @@ async function handleButton(interaction, ctx) {
 async function handleInteraction(interaction, ctx) {
   if (!interaction) return;
 
+  if (roomPanel.isRoomInteraction(interaction)) {
+    await roomPanel.handleInteraction(interaction, ctx);
+    return;
+  }
+
   if (typeof interaction.isButton === 'function' && interaction.isButton()) {
     try {
       await handleButton(interaction, ctx);
@@ -1150,6 +1160,14 @@ async function handleInteraction(interaction, ctx) {
         'vừa dùng lệnh **`/topic`** *(`' + topic.category + '` — ' + topic.title + ')*',
         ctx
       );
+      return;
+    }
+
+    // 8. /roompanel (Dang/lam moi bang dieu khien 15 nut chinh phong voice)
+    if (cmd === 'roompanel') {
+      const payload = roomPanel.buildPanelPayload();
+      await interaction.reply(payload);
+      logBotActivity(interaction, 'vừa đăng **Bảng điều khiển phòng Voice (15 nút)**', ctx);
       return;
     }
   } catch (err) {
