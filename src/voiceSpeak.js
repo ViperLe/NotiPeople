@@ -1,9 +1,13 @@
 'use strict';
 
 /**
- * Doc ten thanh tieng noi & phat Soundboard trong kenh voice (toi uu do tre thap & da phong):
- * - Uu tien giong Nam mien Bac chuan Viet Nam (vi-VN-NamMinhNeural) -> du phong Google TTS tieng Viet.
- * - Ho tro chuyen phong muot ma giua nhieu phong Join-to-Create va chi out dung kenh trong (onlyIfChannelId).
+ * Doc ten thanh tieng noi & phat Soundboard trong kenh voice (toi uu do tre & do on dinh):
+ * - Giong chinh: Nam mien Bac chuan Viet Nam (vi-VN-NamMinhNeural) voi timeout ngan (1.8s)
+ *   + hedged fallback song song sang Google TTS tieng Viet (~150ms, 100% chuan tieng Viet).
+ * - Adaptive Circuit Breaker: neu Bing/Edge TTS loi hoac cham 2 lan lien tiep tren cloud,
+ *   tu dong chuyen thang sang Google TTS tieng Viet trong 5 phut de phan hoi ~200-400ms,
+ *   sau do tu dong thu lai Edge Neural.
+ * - Ho tro chuyen phong muot ma (Join-to-Create da phong) & bo qua loi Abort khi phong vua trong.
  */
 
 const { Readable } = require('stream');
@@ -13,9 +17,16 @@ let queue = Promise.resolve();
 const stayChannels = new Map();
 const guildPlayers = new Map();
 const audioCache = new Map();
-const MAX_CACHE_ENTRIES = 220;
-const EDGE_TIMEOUT_MS = 3200;
+const MAX_CACHE_ENTRIES = 250;
+
+const EDGE_TIMEOUT_MS = 1800;
+const EDGE_HEDGE_DELAY_MS = 1300;
+const EDGE_FAILURE_THRESHOLD = 2;
+const EDGE_COOLDOWN_MS = 5 * 60 * 1000;
 const STALE_EVENT_MS = 8000;
+
+// Circuit breaker theo tung ten giong Edge TTS
+const edgeHealth = new Map(); // voiceName -> { failures, cooldownUntil }
 
 function loadDeps() {
   if (deps !== null) return deps;
@@ -86,14 +97,48 @@ function cacheGet(key) {
   return val;
 }
 
-function cacheSet(key, buf) {
-  if (!buf || !buf.length) return;
+function cacheSet(key, item) {
+  if (!item || !item.buffer || !item.buffer.length) return;
   if (audioCache.has(key)) audioCache.delete(key);
-  audioCache.set(key, buf);
+  audioCache.set(key, item);
   if (audioCache.size > MAX_CACHE_ENTRIES) {
     const oldest = audioCache.keys().next().value;
     audioCache.delete(oldest);
   }
+}
+
+function isEdgeOnCooldown(voiceName) {
+  const st = edgeHealth.get(voiceName);
+  if (!st) return false;
+  if (Date.now() < st.cooldownUntil) return true;
+  // Het thoi gian nghi -> reset de thu lai Edge Neural
+  edgeHealth.set(voiceName, { failures: 0, cooldownUntil: 0 });
+  return false;
+}
+
+function recordEdgeSuccess(voiceName) {
+  edgeHealth.set(voiceName, { failures: 0, cooldownUntil: 0 });
+}
+
+function recordEdgeFailure(voiceName, reason) {
+  const prev = edgeHealth.get(voiceName) || { failures: 0, cooldownUntil: 0 };
+  const failures = prev.failures + 1;
+  let cooldownUntil = prev.cooldownUntil;
+  if (failures >= EDGE_FAILURE_THRESHOLD) {
+    cooldownUntil = Date.now() + EDGE_COOLDOWN_MS;
+    console.warn(
+      '[voice] Edge TTS (' +
+        voiceName +
+        ') loi ' +
+        failures +
+        ' lan lien tiep (' +
+        reason +
+        ') -> tam chuyen thang sang Google TTS tieng Viet trong 5 phut de dat toc do toi da.'
+    );
+  } else {
+    console.warn('[voice] Edge TTS (' + voiceName + ') cham/loi (' + reason + '), dung Google TTS tieng Viet.');
+  }
+  edgeHealth.set(voiceName, { failures, cooldownUntil });
 }
 
 function countHumans(channel) {
@@ -178,10 +223,6 @@ async function joinAndStay(channel) {
   }
 }
 
-/**
- * Roi khoi kenh voice. Neu truyen onlyIfChannelId, chi roi neu bot dang o DUNG kenh do
- * (tranh ngat ket noi khi phong khac van dang hoat dong trong che do Join-to-Create da phong).
- */
 function leaveGuild(guildId, onlyIfChannelId) {
   const d = loadDeps();
   if (!d || !guildId) return false;
@@ -264,14 +305,16 @@ async function synthesizeGoogle(googleTTS, sentence, lang) {
   });
   const res = await withTimeout(
     fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }),
-    4000,
+    3500,
     'Google TTS'
   );
   if (!res.ok) {
     throw new Error('Google TTS tra ve HTTP ' + res.status);
   }
   const ab = await res.arrayBuffer();
-  return Buffer.from(ab);
+  const buf = Buffer.from(ab);
+  if (!buf.length) throw new Error('Google TTS tra ve audio rong');
+  return buf;
 }
 
 function resolvePrimaryEdgeVoice(options) {
@@ -288,23 +331,46 @@ async function synthesizeAudio(sentence, lang, d, options) {
 
   const cached = cacheGet(cacheKey);
   if (cached) {
-    return { buffer: cached, fromCache: true };
+    return { buffer: cached.buffer, engine: cached.engine, fromCache: true };
   }
 
-  if (engine === 'edge' && d.edgeTTS) {
+  const canTryEdge =
+    engine === 'edge' &&
+    d.edgeTTS &&
+    !isEdgeOnCooldown(primaryVoice);
+
+  if (canTryEdge) {
+    // Hedged request: neu Edge chua xong sau 1.3s thi bat dau tai truoc Google TTS song song
+    let googlePreload = null;
+    const hedgeTimer = d.googleTTS
+      ? setTimeout(() => {
+          googlePreload = synthesizeGoogle(d.googleTTS, sentence, lang || 'vi').catch(() => null);
+        }, EDGE_HEDGE_DELAY_MS)
+      : null;
+
     try {
       const buf = await synthesizeEdge(d.edgeTTS, primaryVoice, sentence);
-      cacheSet(cacheKey, buf);
-      return { buffer: buf, fromCache: false };
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      recordEdgeSuccess(primaryVoice);
+      cacheSet(cacheKey, { buffer: buf, engine: primaryVoice });
+      return { buffer: buf, engine: primaryVoice, fromCache: false };
     } catch (err) {
-      console.warn('[voice] Edge TTS (' + primaryVoice + ') cham/loi, chuyen nhanh sang Google TTS tieng Viet:', err && err.message ? err.message : err);
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      recordEdgeFailure(primaryVoice, err && err.message ? err.message : String(err));
+      if (googlePreload) {
+        const preloaded = await googlePreload;
+        if (preloaded) {
+          cacheSet(cacheKey, { buffer: preloaded, engine: 'google-vi' });
+          return { buffer: preloaded, engine: 'google-vi', fromCache: false };
+        }
+      }
     }
   }
 
   if (d.googleTTS) {
     const buf = await synthesizeGoogle(d.googleTTS, sentence, lang || 'vi');
-    cacheSet(cacheKey, buf);
-    return { buffer: buf, fromCache: false };
+    cacheSet(cacheKey, { buffer: buf, engine: 'google-vi' });
+    return { buffer: buf, engine: 'google-vi', fromCache: false };
   }
 
   throw new Error('Khong co bo TTS kha dung');
@@ -349,7 +415,6 @@ function speak(channel, text, lang = 'vi', options = {}) {
     return Promise.resolve(false);
   }
 
-  // Tai TTS ngay lap tuc (song song)
   const audioPromise = synthesizeAudio(sentence, lang, d, options).catch((err) => {
     console.error('[voice] Khong tao duoc audio TTS:', err && err.message ? err.message : err);
     return null;
@@ -364,7 +429,7 @@ function playBuffer(channel, buffer, options = {}) {
 
   const startedAt = Date.now();
   const keepConnected = Boolean(options && options.keepConnected) || stayChannels.has(channel.guild.id);
-  const audioPromise = Promise.resolve({ buffer, fromCache: true });
+  const audioPromise = Promise.resolve({ buffer, engine: 'soundboard', fromCache: true });
 
   return enqueuePlay(channel, d, keepConnected, startedAt, audioPromise);
 }
@@ -388,22 +453,42 @@ async function playPrepared({ channel, d, keepConnected, startedAt, audioPromise
     const readyPromise =
       connection.state.status === voice.VoiceConnectionStatus.Ready
         ? Promise.resolve(connection)
-        : voice.entersState(connection, voice.VoiceConnectionStatus.Ready, 10_000).then(() => connection);
+        : voice.entersState(connection, voice.VoiceConnectionStatus.Ready, 8_000).then(() => connection);
 
     [connection, ttsResult] = await Promise.all([readyPromise, audioPromise]);
   } catch (err) {
-    console.error('[voice] Loi chuan bi phat voice:', err && err.message ? err.message : err);
+    // Bo qua em dep neu phong vua trong va ket noi da chu dong dong lai (tranh log loi gia)
+    const msg = err && err.message ? err.message : String(err);
+    if (
+      (!keepConnected && countHumans(channel) === 0) ||
+      (connection && connection.state.status === voice.VoiceConnectionStatus.Destroyed) ||
+      msg.includes('aborted')
+    ) {
+      return false;
+    }
+    console.error('[voice] Loi chuan bi phat voice:', msg);
     return false;
   }
 
-  if (!connection || !ttsResult || !ttsResult.buffer) return false;
+  if (!connection || connection.state.status === voice.VoiceConnectionStatus.Destroyed) return false;
+  if (!ttsResult || !ttsResult.buffer) return false;
   if (!keepConnected && countHumans(channel) === 0) {
     leaveGuild(channel.guild.id, channel.id);
     return false;
   }
 
   const latencyMs = Date.now() - startedAt;
-  console.log('[voice] San sang phat tai "' + channel.name + '" sau ' + latencyMs + 'ms (cache=' + ttsResult.fromCache + ')');
+  console.log(
+    '[voice] San sang phat tai "' +
+      channel.name +
+      '" sau ' +
+      latencyMs +
+      'ms (engine=' +
+      (ttsResult.engine || 'tts') +
+      ', cache=' +
+      ttsResult.fromCache +
+      ')'
+  );
 
   return new Promise((resolve) => {
     let player;
