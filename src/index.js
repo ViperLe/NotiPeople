@@ -13,8 +13,16 @@ const wheelWeb = require('./wheelWeb');
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
 
+// Cac kenh voice co dinh KHONG BAO GIO bi xoa tu dong
+const PROTECTED_VC_IDS = new Set([
+  '1558759182973403139', // General
+  '1579791314432692286' // Join to Create (ChannelBot)
+]);
+const JTC_VOICE_CATEGORY_ID = '1558759182973403137'; // Voice Channels category
+
 const hypedChannels = new Set();
 const voiceSessions = new Map();
+const tempVcDeleteTimers = new Map(); // channelId -> Timeout
 
 // Theo doi Thread Random Topic tu huy sau 24h (nhac truoc 15 phut)
 const expiringThreads = new Map(); // threadId -> { guildId, expiresAt, warned }
@@ -93,12 +101,9 @@ function countHumans(channel) {
   return channel.members.filter((m) => m && m.user && !m.user.bot).size;
 }
 
-/**
- * Nhan dien kenh cho Join-to-Create cua ChannelBot (bo qua khong doc chao o kenh cho,
- * chi doc chao khi ChannelBot da keo nguoi dung sang phong voice moi duoc tao!).
- */
 function isJtcLobbyChannel(channel) {
   if (!channel) return false;
+  if (channel.id === '1579791314432692286') return true;
   if (process.env.JOIN_TO_CREATE_CHANNEL_ID && channel.id === process.env.JOIN_TO_CREATE_CHANNEL_ID) {
     return true;
   }
@@ -111,6 +116,68 @@ function isJtcLobbyChannel(channel) {
   );
 }
 
+function isProtectedVoiceChannel(channel) {
+  if (!channel) return true;
+  if (PROTECTED_VC_IDS.has(channel.id)) return true;
+  if (isJtcLobbyChannel(channel)) return true;
+  if (config.stayInVoiceChannelId && channel.id === config.stayInVoiceChannelId) return true;
+  if (channel.guild && channel.guild.afkChannelId === channel.id) return true;
+  const lower = String(channel.name || '').trim().toLowerCase();
+  if (lower === 'general' || lower === 'afk') return true;
+  return false;
+}
+
+function isAutoDeletableTempVc(channel) {
+  if (!channel || typeof channel.isVoiceBased !== 'function' || !channel.isVoiceBased()) return false;
+  if (isProtectedVoiceChannel(channel)) return false;
+  // Phong tam tao boi ChannelBot trong category Voice Channels (hoac co ten "'s channel" / "Phòng của")
+  const lower = String(channel.name || '').toLowerCase();
+  if (channel.parentId === JTC_VOICE_CATEGORY_ID) return true;
+  if (lower.includes("'s channel") || lower.includes('phòng của')) return true;
+  return false;
+}
+
+function cancelDeleteTempVc(channelId) {
+  const timer = tempVcDeleteTimers.get(channelId);
+  if (timer) {
+    clearTimeout(timer);
+    tempVcDeleteTimers.delete(channelId);
+  }
+}
+
+function scheduleDeleteEmptyTempVc(channel, delayMs = 2500) {
+  if (!isAutoDeletableTempVc(channel)) return;
+  cancelDeleteTempVc(channel.id);
+
+  const timer = setTimeout(async () => {
+    tempVcDeleteTimers.delete(channel.id);
+    try {
+      const fresh = channel.guild && channel.guild.channels.cache.get(channel.id);
+      if (!fresh) return;
+      if (countHumans(fresh) === 0) {
+        // Dam bao bot da roi khoi dung kenh nay truoc khi xoa
+        voiceSpeak.leaveGuild(fresh.guild.id, fresh.id);
+        await fresh.delete('Tu dong xoa phong voice tam khi khong con nguoi dung nao').catch(() => {});
+        hypedChannels.delete(fresh.id);
+        console.log('[cleanup] Da tu dong xoa phong voice trong: ' + fresh.name + ' (' + fresh.id + ')');
+      }
+    } catch (_) {}
+  }, delayMs);
+
+  tempVcDeleteTimers.set(channel.id, timer);
+}
+
+function sweepEmptyTempVoiceChannels() {
+  for (const guild of client.guilds.cache.values()) {
+    for (const channel of guild.channels.cache.values()) {
+      if (!isAutoDeletableTempVc(channel)) continue;
+      if (countHumans(channel) === 0 && !tempVcDeleteTimers.has(channel.id)) {
+        scheduleDeleteEmptyTempVc(channel, 2000);
+      }
+    }
+  }
+}
+
 function seedExistingVoiceSessions() {
   const now = Date.now();
   for (const guild of client.guilds.cache.values()) {
@@ -121,6 +188,11 @@ function seedExistingVoiceSessions() {
       if (!channel.members) continue;
 
       const humans = countHumans(channel);
+      if (humans === 0 && isAutoDeletableTempVc(channel)) {
+        scheduleDeleteEmptyTempVc(channel, 2500);
+        continue;
+      }
+
       if (humans >= HYPE_MEMBER_THRESHOLD) {
         hypedChannels.add(channel.id);
       }
@@ -194,7 +266,7 @@ async function onReady() {
   console.log(' Bot da online: ' + client.user.tag);
   console.log(' Dang o trong: ' + client.guilds.cache.size + ' server');
   console.log(' Kenh thong bao: ' + (config.notifyChannelId || '#' + config.notifyChannelName + ' (tu dong tim)'));
-  console.log(' Che do Join-to-Create: Tuong thich ChannelBot (tu bo qua kenh cho & hoat dong moi phong moi)');
+  console.log(' Che do Join-to-Create: Tuong thich ChannelBot + tu dong xoa phong tam trong');
   console.log(
     ' Doc ten bang giong noi: ' +
       (config.voiceSpeak
@@ -217,6 +289,7 @@ async function onReady() {
       console.error('[marathon] Loi kiem tra:', err && err.message ? err.message : err);
     });
     checkExpiringThreads().catch(() => {});
+    sweepEmptyTempVoiceChannels();
   }, 60_000);
 
   if (config.stayInVoiceChannelId && voiceSpeak.isAvailable()) {
@@ -276,7 +349,20 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const oldCh = oldState && oldState.channel;
     const newCh = newState && newState.channel;
 
-    // Bo qua kenh cho Join-to-Create cua ChannelBot (khong bao/doc o kenh cho, cho ChannelBot keo sang phong moi!)
+    // Neu co nguoi vao lai phong tam -> huy lenh hen gio xoa
+    if (isHuman && newCh && isAutoDeletableTempVc(newCh)) {
+      cancelDeleteTempVc(newCh.id);
+    }
+
+    // Neu nguoi cuoi cung vua roi khoi 1 phong tam -> bot out ngay lap tuc & tu dong xoa phong sau 2.5s neu van trong!
+    if (oldCh && oldId && oldId !== newId && isAutoDeletableTempVc(oldCh)) {
+      if (countHumans(oldCh) === 0) {
+        voiceSpeak.leaveGuild(guild.id, oldCh.id);
+        scheduleDeleteEmptyTempVc(oldCh, 2500);
+      }
+    }
+
+    // Bo qua kenh cho Join-to-Create cua ChannelBot
     if (newCh && isJtcLobbyChannel(newCh)) {
       return;
     }
@@ -284,7 +370,6 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
       return;
     }
 
-    // Khi ChannelBot keo user tu kenh cho sang phong moi -> xem nhu 1 lan "join" tu nhien vao phong moi!
     let effectiveOldState = oldState;
     if (oldCh && isJtcLobbyChannel(oldCh) && newCh) {
       effectiveOldState = { ...oldState, channelId: null, channel: null };
