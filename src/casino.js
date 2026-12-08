@@ -224,19 +224,23 @@ function buildCasinoCommands() {
 
     new SlashCommandBuilder()
       .setName('bank')
-      .setDescription('Gửi tiền vào Ngân hàng chống cướp hoặc rút tiền ra ví')
+      .setDescription('Gửi/Rút Ngân hàng chống cướp & xem/nhận lãi suất tiết kiệm biến động')
       .addStringOption((opt) =>
         opt
           .setName('hanh_dong')
-          .setDescription('Gửi hay Rút?')
+          .setDescription('Chọn thao tác Ngân hàng')
           .setRequired(true)
           .addChoices(
-            { name: '🏦 Gửi vào Ngân hàng (Chống bị cướp)', value: 'gui' },
-            { name: '💸 Rút ra Ví tiền mặt (Để đặt cược)', value: 'rut' }
+            { name: '🏦 Gửi vào Ngân hàng (Sinh lãi + Chống cướp)', value: 'gui' },
+            { name: '💸 Rút ra Ví tiền mặt (Để đặt cược)', value: 'rut' },
+            { name: '📈 Xem lãi suất & Nhận lãi tiết kiệm', value: 'lai' }
           )
       )
       .addStringOption((opt) =>
-        opt.setName('so_tien').setDescription('Số tiền (VD: 5000, 10k, 50%, all)').setRequired(true)
+        opt
+          .setName('so_tien')
+          .setDescription('Số tiền gửi/rút (VD: 5000, 10k, 50%, all — bỏ trống nếu xem lãi)')
+          .setRequired(false)
       ),
 
     new SlashCommandBuilder()
@@ -503,6 +507,13 @@ async function ensureLobbyInChannel(client, channelId = store.CASINO_LOBBY_CHANN
 
 function buildWalletEmbed(guild, targetUser, isSelf) {
   const p = store.getProfile(guild.id, targetUser.id, targetUser.username);
+  store.accrueUserInterest(guild.id, p);
+  const market = store.getBankMarket(guild.id);
+  const estDaily = Math.floor(store.estimateDailyInterest(p.bank, market.ratePct));
+  const pendingWhole = Math.floor(p.pendingInterest || 0);
+  const diff = Math.round((market.ratePct - market.prevRatePct) * 100) / 100;
+  const trendIcon = diff > 0 ? '▲' : diff < 0 ? '▼' : '▬';
+
   const total = Math.floor(p.cash + p.bank);
   const rank = store.getRankOf(guild.id, targetUser.id);
   const vipText =
@@ -528,7 +539,21 @@ function buildWalletEmbed(guild, targetUser, isSelf) {
         '` *(có thể bị cướp!)*\n' +
         '🏦 **Ngân hàng (Bank):** `' +
         store.formatMoney(p.bank) +
-        '` *(an toàn 100%)*\n' +
+        '` *(an toàn + sinh lãi!)*\n' +
+        '📈 **Lãi tiết kiệm:** `' +
+        market.ratePct.toFixed(2) +
+        '%/ngày` (' +
+        trendIcon +
+        ' ' +
+        market.mood +
+        ') • Ước tính `~' +
+        store.formatMoney(estDaily) +
+        '/ngày`\n' +
+        '🌱 **Lãi đang chờ nhận:** `' +
+        (pendingWhole > 0 ? '+' + store.formatMoney(pendingWhole) : (p.pendingInterest || 0).toFixed(2) + ' ' + store.CURRENCY_ICON) +
+        '` *(Tổng lãi đã nhận: `' +
+        store.formatMoney(p.totalInterestEarned || 0) +
+        '`)*\n' +
         '💎 **Tổng tài sản:** `' +
         store.formatMoney(total) +
         '`\n' +
@@ -541,21 +566,82 @@ function buildWalletEmbed(guild, targetUser, isSelf) {
         '🎁 **Bộ sưu tập VIP:** ' +
         vipText
     )
-    .setFooter({ text: 'Hũ Jackpot Server hiện tại: ' + store.formatMoney(store.getJackpot(guild.id)) });
+    .setFooter({ text: 'Hũ Jackpot Server: ' + store.formatMoney(store.getJackpot(guild.id)) + ' • Lãi suất biến động mỗi 2 giờ' });
 
   const components = isSelf
     ? [
         new ActionRowBuilder().addComponents(
           new ButtonBuilder().setCustomId('casino:lobby:daily').setLabel('Daily').setEmoji('🎁').setStyle(ButtonStyle.Success),
           new ButtonBuilder().setCustomId('casino:lobby:work').setLabel('Work').setEmoji('💼').setStyle(ButtonStyle.Primary),
-          new ButtonBuilder().setCustomId('casino:quickbank:depall').setLabel('Gửi hết vào Bank').setEmoji('🏦').setStyle(ButtonStyle.Secondary),
-          new ButtonBuilder().setCustomId('casino:quickbank:withall').setLabel('Rút hết Bank').setEmoji('💸').setStyle(ButtonStyle.Secondary),
+          new ButtonBuilder().setCustomId('casino:quickbank:depall').setLabel('Gửi hết Bank').setEmoji('🏦').setStyle(ButtonStyle.Secondary),
+          new ButtonBuilder().setCustomId('casino:quickbank:claimint').setLabel('Lãi Bank').setEmoji('📈').setStyle(ButtonStyle.Success),
           new ButtonBuilder().setCustomId('casino:lobby:pandora').setLabel('Mở Hộp 10k').setEmoji('📦').setStyle(ButtonStyle.Danger)
         )
       ]
     : [];
 
   return { embeds: [embed], components };
+}
+
+function buildBankRatePayload(guild, user, claimedNow = 0) {
+  const p = store.getProfile(guild.id, user.id, user.username);
+  store.accrueUserInterest(guild.id, p);
+  const m = store.getBankMarket(guild.id);
+  const diff = Math.round((m.ratePct - m.prevRatePct) * 100) / 100;
+  const diffText = diff > 0 ? '▲ `+' + diff.toFixed(2) + '%`' : diff < 0 ? '▼ `' + diff.toFixed(2) + '%`' : '▬ `0.00%`';
+  const estDaily = store.estimateDailyInterest(p.bank, m.ratePct);
+  const estHourly = estDaily / 24;
+  const hist = (m.history || []).slice(-6).map((h) => '`' + h.ratePct.toFixed(2) + '%`').join(' → ');
+
+  const embed = new EmbedBuilder()
+    .setColor(diff >= 0 ? 0x00f5d4 : 0xffb800)
+    .setTitle('🏦 BẢNG LÃI SUẤT TIẾT KIỆM — NGÂN HÀNG HOOTI')
+    .setDescription(
+      '📊 **Lãi suất hiện tại:** **`' +
+        m.ratePct.toFixed(2) +
+        '%/ngày`** (' +
+        diffText +
+        ' so với kỳ trước)\n' +
+        '🧭 **Trạng thái:** ' +
+        m.mood +
+        '\n' +
+        '📰 *"' +
+        m.news +
+        '"*\n' +
+        '⏳ **Kỳ điều chỉnh lãi suất tiếp theo:** <t:' +
+        Math.floor(m.nextUpdateAt / 1000) +
+        ':R>\n' +
+        '📉 **Biến động gần đây:** ' +
+        (hist || '`' + m.ratePct.toFixed(2) + '%`') +
+        '\n━━━━━━━━━━━━━━━━━━\n' +
+        '🏦 **Số dư Bank của bạn:** `' +
+        store.formatMoney(p.bank) +
+        '`\n' +
+        '⏱️ **Ước tính sinh lời:** `~' +
+        estHourly.toFixed(1) +
+        ' ' +
+        store.CURRENCY_ICON +
+        '/giờ` • `~' +
+        Math.floor(estDaily).toLocaleString('en-US') +
+        ' ' +
+        store.CURRENCY_ICON +
+        '/ngày`\n' +
+        (claimedNow > 0
+          ? '🎉 **Vừa nhập lãi vào Bank:** **`+' + store.formatMoney(claimedNow) + '`**!\n'
+          : '🌱 **Lãi đang tích lũy:** `' + (p.pendingInterest || 0).toFixed(2) + ' ' + store.CURRENCY_ICON + '` *(tự động cộng vào Bank mỗi 6 giờ hoặc khi bấm nhận)*\n') +
+        '💰 **Tổng tiền lãi đã kiếm:** `' +
+        store.formatMoney(p.totalInterestEarned || 0) +
+        '`'
+    )
+    .setFooter({ text: 'Lãi suất dao động tự nhiên 0.18%–0.88%/ngày mỗi 2 giờ • Tiền gửi trên 500k tính hệ số 40% chống lạm phát' });
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('casino:quickbank:claimint').setLabel('Nhận lãi ngay').setEmoji('📈').setStyle(ButtonStyle.Success),
+    new ButtonBuilder().setCustomId('casino:quickbank:depall').setLabel('Gửi hết ví vào Bank').setEmoji('🏦').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('casino:quickbank:withall').setLabel('Rút hết Bank').setEmoji('💸').setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row] };
 }
 
 function buildTopEmbed(guild) {
@@ -2169,8 +2255,22 @@ async function handleSlashCommand(interaction, ctx) {
 
   if (cmd === 'bank') {
     const action = interaction.options.getString('hanh_dong', true);
-    const rawAmt = interaction.options.getString('so_tien', true);
+    const rawAmt = interaction.options.getString('so_tien');
     const p = store.getProfile(guild.id, user.id, user.username);
+
+    if (action === 'lai') {
+      const { claimed } = store.claimBankInterest(guild.id, p, interaction.client, guild, user, false);
+      return interaction.reply(buildBankRatePayload(guild, user, claimed));
+    }
+
+    if (!rawAmt) {
+      return interaction.reply({
+        content: '❌ Hãy nhập `so_tien` muốn gửi/rút (VD: `5000`, `10k`, `50%`, `all`)!',
+        flags: EPHEMERAL_FLAG
+      });
+    }
+
+    const { claimed } = store.claimBankInterest(guild.id, p, interaction.client, guild, user, true);
     const source = action === 'gui' ? p.cash : p.bank;
     const parsed = store.parseBet(rawAmt, source);
     if (parsed.error) {
@@ -2180,16 +2280,22 @@ async function handleSlashCommand(interaction, ctx) {
       });
     }
     const amt = parsed.amount;
+    const m = store.getBankMarket(guild.id);
+    const bonusNote = claimed > 0 ? '\n📈 *(Đã tự động cộng `+' + store.formatMoney(claimed) + '` tiền lãi vừa sinh vào Bank!)*' : '';
     if (action === 'gui') {
       p.cash -= amt;
       p.bank += amt;
       store.markDirty();
-      store.postBalanceLog(interaction.client, guild, user, -amt, amt, '🏦 Gửi tiền vào Ngân hàng', p);
+      store.postBalanceLog(interaction.client, guild, user, -amt, amt, '🏦 Gửi tiền vào Ngân hàng (lãi ' + m.ratePct.toFixed(2) + '%/ngày)', p);
       return interaction.reply({
         content:
           '🏦 Đã gửi **`' +
           store.formatMoney(amt) +
-          '`** vào Ngân hàng an toàn!\n💶 Ví: `' +
+          '`** vào Ngân hàng an toàn *(đang sinh lãi `' +
+          m.ratePct.toFixed(2) +
+          '%/ngày`)*!' +
+          bonusNote +
+          '\n💶 Ví: `' +
           store.formatMoney(p.cash) +
           '` • 🏦 Bank: `' +
           store.formatMoney(p.bank) +
@@ -2204,7 +2310,9 @@ async function handleSlashCommand(interaction, ctx) {
         content:
           '💸 Đã rút **`' +
           store.formatMoney(amt) +
-          '`** ra Ví tiền mặt!\n💶 Ví: `' +
+          '`** ra Ví tiền mặt!' +
+          bonusNote +
+          '\n💶 Ví: `' +
           store.formatMoney(p.cash) +
           '` • 🏦 Bank: `' +
           store.formatMoney(p.bank) +
@@ -2399,21 +2507,34 @@ async function handleInteraction(interaction, ctx) {
     if (interaction.isButton() && cid.startsWith('casino:quickbank:')) {
       const act = cid.slice('casino:quickbank:'.length);
       const p = store.getProfile(guild.id, user.id, user.username);
+      if (act === 'claimint') {
+        const { claimed } = store.claimBankInterest(guild.id, p, interaction.client, guild, user, false);
+        const payload = buildBankRatePayload(guild, user, claimed);
+        return interaction.reply({ ...payload, flags: EPHEMERAL_FLAG });
+      }
       if (act === 'depall') {
+        store.claimBankInterest(guild.id, p, interaction.client, guild, user, true);
         if (p.cash < 100) {
           return interaction.reply({ content: '😅 Ví tiền mặt không còn đủ xu để gửi!', flags: EPHEMERAL_FLAG });
         }
         const amt = Math.floor(p.cash);
+        const m = store.getBankMarket(guild.id);
         p.cash -= amt;
         p.bank += amt;
         store.markDirty();
-        store.postBalanceLog(interaction.client, guild, user, -amt, amt, '🏦 Gửi toàn bộ vào Ngân hàng', p);
+        store.postBalanceLog(interaction.client, guild, user, -amt, amt, '🏦 Gửi toàn bộ vào Ngân hàng (lãi ' + m.ratePct.toFixed(2) + '%/ngày)', p);
         return interaction.reply({
-          content: '🏦 Đã gửi toàn bộ **`' + store.formatMoney(amt) + '`** vào Ngân hàng an toàn!',
+          content:
+            '🏦 Đã gửi toàn bộ **`' +
+            store.formatMoney(amt) +
+            '`** vào Ngân hàng an toàn *(đang sinh lãi `' +
+            m.ratePct.toFixed(2) +
+            '%/ngày`)*!',
           flags: EPHEMERAL_FLAG
         });
       }
       if (act === 'withall') {
+        store.claimBankInterest(guild.id, p, interaction.client, guild, user, true);
         if (p.bank < 100) {
           return interaction.reply({ content: '😅 Ngân hàng hiện không còn xu để rút!', flags: EPHEMERAL_FLAG });
         }

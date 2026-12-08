@@ -1,7 +1,7 @@
 'use strict';
 
 const http = require('http');
-const { Client, GatewayIntentBits } = require('discord.js');
+const { Client, GatewayIntentBits, Partials } = require('discord.js');
 const { loadConfig } = require('./config');
 const { classify, stripMarkdown, spokenNameOf, nameOf } = require('./voiceLogic');
 const { sendVoiceNotify } = require('./notify');
@@ -12,6 +12,7 @@ const wheelWeb = require('./wheelWeb');
 const roomPanel = require('./roomPanel');
 const casinoStore = require('./casinoStore');
 const casino = require('./casino');
+const messageAudit = require('./messageAudit');
 
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
@@ -96,9 +97,22 @@ if (
   );
 }
 
-const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates]
-});
+let client = null;
+let hasMessageContentIntent = false;
+
+async function detectMessageContentIntent(token) {
+  try {
+    const res = await fetch('https://discord.com/api/v10/applications/@me', {
+      headers: { Authorization: 'Bot ' + token }
+    });
+    if (!res.ok) return false;
+    const app = await res.json();
+    const flags = Number(app && app.flags ? app.flags : 0);
+    return Boolean(flags & (1 << 18)) || Boolean(flags & (1 << 19));
+  } catch (_) {
+    return false;
+  }
+}
 
 function countHumans(channel) {
   if (!channel || !channel.members) return 0;
@@ -280,7 +294,8 @@ async function onReady() {
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic, /roompanel + Song Bac (/choi, /vi, /kiemtien, /bank, /cuop, /chuyenxu, /topgiau)');
+  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic, /roompanel, /checkxoa + Song Bac (/choi, /vi, /kiemtien, /bank, /cuop, /chuyenxu, /topgiau)');
+  console.log(' Theo doi xoa tin nhan & media: ' + (hasMessageContentIntent ? 'BAT DAY DU (Message Content Intent ON)' : 'CHE DO CO BAN (Bat Message Content Intent trong Developer Portal de doc full text/file)'));
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
@@ -299,6 +314,7 @@ async function onReady() {
     });
     checkExpiringThreads().catch(() => {});
     sweepEmptyTempVoiceChannels();
+    casinoStore.tickBankMarketAndCompounding(client);
   }, 60_000);
 
   if (config.stayInVoiceChannelId && voiceSpeak.isAvailable()) {
@@ -315,34 +331,54 @@ async function onReady() {
   }
 }
 
-client.once('clientReady', onReady);
+function attachClientListeners() {
+  client.once('clientReady', onReady);
 
-client.on('interactionCreate', (interaction) => {
-  commands.handleInteraction(interaction, {
-    config,
-    voiceSpeak,
-    voiceSessions,
-    registerExpiringThread
+  client.on('messageCreate', (msg) => {
+    messageAudit.trackMessageCreate(msg);
   });
-});
 
-client.on('error', (err) => {
-  console.error('[bot] Loi ket noi:', err && err.message ? err.message : err);
-});
+  client.on('messageUpdate', (oldMsg, newMsg) => {
+    messageAudit.trackMessageUpdate(oldMsg, newMsg);
+  });
 
-client.on('shardError', (err) => {
-  console.error('[bot] Loi shard:', err && err.message ? err.message : err);
-});
+  client.on('messageDelete', (msg) => {
+    messageAudit.handleMessageDelete(msg, client, hasMessageContentIntent);
+  });
+
+  client.on('messageDeleteBulk', (messages, channel) => {
+    messageAudit.handleMessageDeleteBulk(messages, channel, client);
+  });
+
+  client.on('interactionCreate', (interaction) => {
+    commands.handleInteraction(interaction, {
+      config,
+      voiceSpeak,
+      voiceSessions,
+      registerExpiringThread
+    });
+  });
+
+  client.on('error', (err) => {
+    console.error('[bot] Loi ket noi:', err && err.message ? err.message : err);
+  });
+
+  client.on('shardError', (err) => {
+    console.error('[bot] Loi shard:', err && err.message ? err.message : err);
+  });
+
+  client.on('rateLimit', (info) => {
+    console.warn('[bot] Bi gioi han toc do, doi ' + info.timeout + 'ms');
+  });
+
+  client.on('voiceStateUpdate', handleVoiceStateUpdate);
+}
 
 process.on('unhandledRejection', (err) => {
   console.error('[bot] Loi khong bat duoc:', err && err.message ? err.message : err);
 });
 
-client.on('rateLimit', (info) => {
-  console.warn('[bot] Bi gioi han toc do, doi ' + info.timeout + 'ms');
-});
-
-client.on('voiceStateUpdate', async (oldState, newState) => {
+async function handleVoiceStateUpdate(oldState, newState) {
   try {
     const guild = (newState && newState.guild) || (oldState && oldState.guild);
     const memberId = (newState && newState.id) || (oldState && oldState.id);
@@ -477,15 +513,32 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
   } catch (err) {
     console.error('[bot] Loi xu ly voiceStateUpdate:', err && err.message ? err.message : err);
   }
-});
+}
 
-client.login(config.token).catch((err) => {
-  const msg = err && err.message ? err.message : String(err);
-  if (msg.includes('An invalid token was provided') || msg.includes('TOKEN_INVALID')) {
-    die('Token sai hoac da bi Reset. Vao Developer Portal > Bot > Reset Token roi dan lai vao config.json.');
+(async () => {
+  hasMessageContentIntent = await detectMessageContentIntent(config.token);
+  const intents = [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessages
+  ];
+  if (hasMessageContentIntent) {
+    intents.push(GatewayIntentBits.MessageContent);
   }
-  die('Khong dang nhap duoc bot: ' + msg);
-});
+  client = new Client({
+    intents,
+    partials: [Partials.Message, Partials.Channel]
+  });
+  attachClientListeners();
+
+  client.login(config.token).catch((err) => {
+    const msg = err && err.message ? err.message : String(err);
+    if (msg.includes('An invalid token was provided') || msg.includes('TOKEN_INVALID')) {
+      die('Token sai hoac da bi Reset. Vao Developer Portal > Bot > Reset Token roi dan lai vao config.json.');
+    }
+    die('Khong dang nhap duoc bot: ' + msg);
+  });
+})();
 
 if (process.env.PORT) {
   const port = Number(process.env.PORT) || 10000;

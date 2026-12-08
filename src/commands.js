@@ -29,6 +29,7 @@ const truthOrDare = require('./truthOrDare');
 const randomTopic = require('./randomTopic');
 const roomPanel = require('./roomPanel');
 const casino = require('./casino');
+const messageAudit = require('./messageAudit');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
 
@@ -215,7 +216,8 @@ function buildCommandsJson() {
       .setName('roompanel')
       .setDescription('Đăng hoặc làm mới bảng điều khiển 15 nút chỉnh phòng Voice'),
 
-    ...casino.buildCasinoCommands()
+    ...casino.buildCasinoCommands(),
+    ...messageAudit.buildAuditCommands()
   ].map((cmd) => cmd.toJSON());
 }
 
@@ -1182,6 +1184,12 @@ async function handleInteraction(interaction, ctx) {
     // 9–15. He thong Song Bac & Kinh Te Hooti Xu (/vi, /kiemtien, /bank, /cuop, /chuyenxu, /topgiau, /choi)
     if (casino.isCasinoCommand(cmd)) {
       await casino.handleSlashCommand(interaction, ctx);
+      return;
+    }
+
+    // 16. /checkxoa (Tra cuu tin nhan, file text, anh, video vua bi xoa)
+    if (cmd === 'checkxoa') {
+      await messageAudit.handleCheckXoa(interaction);
       return;
     }
   } catch (err) {

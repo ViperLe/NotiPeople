@@ -22,9 +22,18 @@ const CURRENCY_ICON = '💶';
 const CURRENCY_NAME = 'Hooti Xu';
 const BACKUP_MARKER = '💾 **[HỆ THỐNG]** Sao lưu tự động dữ liệu Ngân Hàng Hooti Fruitti';
 
+const RATE_MIN_PCT = 0.18;
+const RATE_MAX_PCT = 0.88;
+const RATE_MEAN_PCT = 0.48;
+const RATE_CYCLE_MS = 2 * 60 * 60 * 1000;
+const AUTO_COMPOUND_MS = 6 * 60 * 60 * 1000;
+const SOFT_CAP_BANK = 500_000;
+const MAX_DAILY_INTEREST_PER_USER = 12_000;
+
 let state = {
-  users: {}, // `${guildId}:${userId}` -> profile
-  jackpots: {} // guildId -> number
+  users: {},
+  jackpots: {},
+  bankMarkets: {}
 };
 
 let localDirty = false;
@@ -46,6 +55,7 @@ function loadLocal() {
       if (parsed && typeof parsed === 'object') {
         state.users = parsed.users || {};
         state.jackpots = parsed.jackpots || {};
+        state.bankMarkets = parsed.bankMarkets || {};
       }
     }
   } catch (err) {
@@ -99,6 +109,7 @@ async function initStore(client) {
             if (remote && typeof remote === 'object') {
               state.users = remote.users || {};
               state.jackpots = remote.jackpots || {};
+              state.bankMarkets = remote.bankMarkets || {};
               console.log(
                 '[casinoStore] Da khoi phuc du lieu ' +
                   Object.keys(state.users).length +
@@ -175,7 +186,11 @@ function getProfile(guildId, userId, displayName) {
       totalWon: 0,
       totalLost: 0,
       gamesPlayed: 0,
-      vipItems: []
+      vipItems: [],
+      pendingInterest: 0,
+      lastInterestAt: Date.now(),
+      lastCompoundAt: Date.now(),
+      totalInterestEarned: 0
     };
     state.users[key] = p;
     markDirty();
@@ -185,7 +200,183 @@ function getProfile(guildId, userId, displayName) {
   if (!Array.isArray(p.vipItems)) p.vipItems = [];
   if (typeof p.cash !== 'number' || !Number.isFinite(p.cash)) p.cash = 0;
   if (typeof p.bank !== 'number' || !Number.isFinite(p.bank)) p.bank = 0;
+  if (typeof p.pendingInterest !== 'number' || !Number.isFinite(p.pendingInterest)) p.pendingInterest = 0;
+  if (typeof p.lastInterestAt !== 'number' || !Number.isFinite(p.lastInterestAt)) p.lastInterestAt = Date.now();
+  if (typeof p.lastCompoundAt !== 'number' || !Number.isFinite(p.lastCompoundAt)) p.lastCompoundAt = Date.now();
+  if (typeof p.totalInterestEarned !== 'number' || !Number.isFinite(p.totalInterestEarned)) p.totalInterestEarned = 0;
   return p;
+}
+
+function describeRateMarket(ratePct) {
+  if (ratePct >= 0.7) {
+    return {
+      mood: '🔥 Thị trường sôi động',
+      news: 'Ngân hàng Hooti tăng nhẹ lãi suất hút dòng tiền tiết kiệm từ sòng bài!'
+    };
+  }
+  if (ratePct >= 0.52) {
+    return {
+      mood: '📈 Khởi sắc nhẹ',
+      news: 'Thanh khoản tốt, gửi tiền vào Bank giai đoạn này khá thơm.'
+    };
+  }
+  if (ratePct >= 0.34) {
+    return {
+      mood: '⚖️ Bình ổn',
+      news: 'Ngân hàng Trung ương Hooti duy trì mặt bằng lãi suất tiết kiệm vừa phải.'
+    };
+  }
+  return {
+    mood: '📉 Trầm lắng',
+    news: 'Dòng tiền dồi dào, Bank hạ nhẹ lãi suất để khuyến khích anh em ra sòng giải trí.'
+  };
+}
+
+function getEffectiveBankBalance(bank) {
+  const b = Math.max(0, Number(bank) || 0);
+  if (b <= SOFT_CAP_BANK) return b;
+  return SOFT_CAP_BANK + (b - SOFT_CAP_BANK) * 0.4;
+}
+
+function estimateDailyInterest(bank, ratePct) {
+  const eff = getEffectiveBankBalance(bank);
+  const raw = eff * (ratePct / 100);
+  return Math.min(MAX_DAILY_INTEREST_PER_USER, raw);
+}
+
+function getBankMarket(guildId) {
+  const now = Date.now();
+  let m = state.bankMarkets[guildId];
+  if (!m || typeof m.ratePct !== 'number') {
+    const initRate = Math.round((0.42 + Math.random() * 0.16) * 100) / 100;
+    const desc = describeRateMarket(initRate);
+    m = {
+      ratePct: initRate,
+      prevRatePct: initRate,
+      updatedAt: now,
+      nextUpdateAt: now + RATE_CYCLE_MS,
+      mood: desc.mood,
+      news: desc.news,
+      history: [{ ratePct: initRate, at: now }]
+    };
+    state.bankMarkets[guildId] = m;
+    markDirty();
+  }
+  return m;
+}
+
+function accrueUserInterest(guildId, profile, now = Date.now()) {
+  if (!profile) return 0;
+  const market = getBankMarket(guildId);
+  const elapsedMs = Math.max(0, now - (profile.lastInterestAt || now));
+  profile.lastInterestAt = now;
+
+  if (profile.bank < 100 || elapsedMs < 5000) return 0;
+  const elapsedDays = Math.min(elapsedMs / (24 * 60 * 60 * 1000), 7);
+  const dailyEarn = estimateDailyInterest(profile.bank, market.ratePct);
+  const earned = dailyEarn * elapsedDays;
+  if (earned > 0) {
+    profile.pendingInterest = (profile.pendingInterest || 0) + earned;
+    markDirty();
+  }
+  return earned;
+}
+
+function claimBankInterest(guildId, profile, client, guild, user, silent = false) {
+  accrueUserInterest(guildId, profile);
+  const whole = Math.floor(profile.pendingInterest || 0);
+  if (whole <= 0) {
+    return { claimed: 0, pendingFrac: profile.pendingInterest || 0 };
+  }
+  profile.pendingInterest = Math.max(0, (profile.pendingInterest || 0) - whole);
+  profile.bank += whole;
+  profile.totalInterestEarned = (profile.totalInterestEarned || 0) + whole;
+  profile.lastCompoundAt = Date.now();
+  markDirty();
+
+  const market = getBankMarket(guildId);
+  if (!silent && client && guild && user && whole >= 10) {
+    postBalanceLog(
+      client,
+      guild,
+      user,
+      0,
+      whole,
+      '📈 Lãi suất tiết kiệm Ngân hàng (' + market.ratePct.toFixed(2) + '%/ngày)',
+      profile
+    );
+  }
+  return { claimed: whole, pendingFrac: profile.pendingInterest };
+}
+
+function tickBankMarketAndCompounding(client) {
+  const now = Date.now();
+  const guildIds = new Set(Object.keys(state.bankMarkets));
+  for (const u of Object.values(state.users)) {
+    if (u && u.guildId) guildIds.add(u.guildId);
+  }
+
+  for (const gid of guildIds) {
+    const m = getBankMarket(gid);
+
+    if (now >= m.nextUpdateAt) {
+      for (const u of Object.values(state.users)) {
+        if (u && u.guildId === gid && u.bank >= 100) {
+          accrueUserInterest(gid, u, now);
+        }
+      }
+
+      const prev = m.ratePct;
+      const pull = (RATE_MEAN_PCT - prev) * 0.3;
+      const shock = (Math.random() - 0.5) * 0.28;
+      let next = prev + pull + shock;
+      next = Math.max(RATE_MIN_PCT, Math.min(RATE_MAX_PCT, next));
+      next = Math.round(next * 100) / 100;
+      if (next === prev) {
+        next = Math.max(RATE_MIN_PCT, Math.min(RATE_MAX_PCT, Math.round((prev + (Math.random() < 0.5 ? 0.03 : -0.03)) * 100) / 100));
+      }
+
+      const desc = describeRateMarket(next);
+      m.prevRatePct = prev;
+      m.ratePct = next;
+      m.updatedAt = now;
+      m.nextUpdateAt = now + RATE_CYCLE_MS;
+      m.mood = desc.mood;
+      m.news = desc.news;
+      if (!Array.isArray(m.history)) m.history = [];
+      m.history.push({ ratePct: next, at: now });
+      if (m.history.length > 8) m.history = m.history.slice(-8);
+      markDirty();
+      console.log('[bank] Lai suat tiet kiem guild ' + gid + ' bien dong: ' + prev.toFixed(2) + '% -> ' + next.toFixed(2) + '%/ngay');
+    }
+
+    const guild = client && client.guilds && client.guilds.cache.get(gid);
+    for (const u of Object.values(state.users)) {
+      if (!u || u.guildId !== gid || u.bank < 100) continue;
+      if (now - (u.lastCompoundAt || 0) >= AUTO_COMPOUND_MS) {
+        accrueUserInterest(gid, u, now);
+        const whole = Math.floor(u.pendingInterest || 0);
+        u.lastCompoundAt = now;
+        if (whole >= 10) {
+          u.pendingInterest = Math.max(0, u.pendingInterest - whole);
+          u.bank += whole;
+          u.totalInterestEarned = (u.totalInterestEarned || 0) + whole;
+          markDirty();
+          if (guild && whole >= 25) {
+            postBalanceLog(
+              client,
+              guild,
+              { id: u.userId, username: u.name || 'Thành viên' },
+              0,
+              whole,
+              '🏦 Tự động nhập lãi tiết kiệm định kỳ (' + m.ratePct.toFixed(2) + '%/ngày)',
+              u
+            );
+          }
+        }
+      }
+    }
+  }
 }
 
 function getJackpot(guildId) {
@@ -351,5 +542,10 @@ module.exports = {
   parseBet,
   getLeaderboard,
   getRankOf,
-  postBalanceLog
+  postBalanceLog,
+  getBankMarket,
+  estimateDailyInterest,
+  accrueUserInterest,
+  claimBankInterest,
+  tickBankMarketAndCompounding
 };
