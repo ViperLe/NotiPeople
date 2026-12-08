@@ -21,7 +21,43 @@ const hypedChannels = new Set();
 const voiceSessions = new Map();
 const tempVoiceChannels = new Map(); // channelId -> { ownerId, createdAt }
 const tempCleanupTimers = new Map(); // channelId -> Timeout
-const jtcCreatingUsers = new Set(); // khoa theo tung user de 1 nguoi khong tao trung, nhung nhieu nguoi tao song song thoai mai
+const jtcCreatingUsers = new Set();
+
+// Theo doi Thread Random Topic tu huy sau 24h (nhac truoc 15 phut, giong hooti-tamsu-bot)
+const expiringThreads = new Map(); // threadId -> { guildId, expiresAt, warned }
+
+function registerExpiringThread(threadId, guildId, expiresAt) {
+  expiringThreads.set(threadId, { guildId, expiresAt, warned: false });
+}
+
+async function checkExpiringThreads() {
+  const now = Date.now();
+  for (const [threadId, info] of expiringThreads.entries()) {
+    const remaining = info.expiresAt - now;
+    try {
+      const ch = await client.channels.fetch(threadId).catch(() => null);
+      if (!ch) {
+        expiringThreads.delete(threadId);
+        continue;
+      }
+      if (remaining <= 0) {
+        await ch.delete('Thread Random Topic het han 24h').catch(async () => {
+          await ch.setArchived(true).catch(() => {});
+        });
+        expiringThreads.delete(threadId);
+        console.log('[topic] Da don dep Thread Random Topic het han 24h: ' + threadId);
+      } else if (!info.warned && remaining <= 15 * 60 * 1000) {
+        info.warned = true;
+        const expSec = Math.floor(info.expiresAt / 1000);
+        await ch
+          .send('⏳ Thread bàn luận này sẽ tự động đóng sau 15 phút nữa (<t:' + expSec + ':R>) nhé anh em!')
+          .catch(() => {});
+      }
+    } catch (_) {
+      expiringThreads.delete(threadId);
+    }
+  }
+}
 
 function die(message) {
   console.error('\n[X] ' + message + '\n');
@@ -114,7 +150,6 @@ function scheduleCleanupTempChannel(channel, delayMs = 1500) {
         return;
       }
       if (countHumans(fresh) === 0) {
-        // Chi ngat voice neu bot dang o DUNG phong nay (khong lam gian doan cac phong khac!)
         voiceSpeak.leaveGuild(channel.guild.id, fresh.id);
         await fresh.delete('Phong Join-to-Create da trong').catch(() => {});
         tempVoiceChannels.delete(fresh.id);
@@ -199,7 +234,6 @@ async function handleJoinToCreate(guild, member, jtcChannel) {
           )
           .catch(() => {});
       }
-      // Cho 45s de thanh vien tu bam sang phong moi neu chua bat Move Members
       scheduleCleanupTempChannel(created, 45_000);
     }
   } catch (err) {
@@ -312,7 +346,7 @@ async function onReady() {
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod');
+  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic');
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
@@ -325,6 +359,7 @@ async function onReady() {
     checkVoiceMarathon().catch((err) => {
       console.error('[marathon] Loi kiem tra:', err && err.message ? err.message : err);
     });
+    checkExpiringThreads().catch(() => {});
   }, 60_000);
 
   if (config.stayInVoiceChannelId && voiceSpeak.isAvailable()) {
@@ -347,7 +382,8 @@ client.on('interactionCreate', (interaction) => {
   commands.handleInteraction(interaction, {
     config,
     voiceSpeak,
-    voiceSessions
+    voiceSessions,
+    registerExpiringThread
   });
 });
 
@@ -383,36 +419,30 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const oldCh = oldState && oldState.channel;
     const newCh = newState && newState.channel;
 
-    // Neu co nguoi vua vao lai 1 phong tam -> huy hen gio xoa phong do
     if (isHuman && newCh && isTempVoiceChannel(newCh)) {
       cancelCleanupTempChannel(newCh.id);
     }
 
-    // 1. Don dep phong Join-to-Create khi nguoi cuoi cung vua roi di (doc lap tung phong!)
     if (oldCh && oldId && oldId !== newId && isTempVoiceChannel(oldCh)) {
       if (countHumans(oldCh) === 0) {
         scheduleCleanupTempChannel(oldCh, 1500);
       }
     }
 
-    // 2. Neu user vua vao kenh "➕ Tạo Phòng Voice" -> tao phong rieng song song cho tung thanh vien!
     if (isHuman && newCh && newId !== oldId && isJoinToCreateChannel(newCh)) {
       handleJoinToCreate(guild, member, newCh);
       return;
     }
 
-    // Bo qua thong bao roi kenh cho "➕ Tạo Phòng Voice"
     if (oldCh && isJoinToCreateChannel(oldCh) && !newCh) {
       return;
     }
 
-    // Neu chuyen tu "➕ Tạo Phòng Voice" sang phong moi -> xem nhu 1 lan "join" de bot chao tu nhien
     let effectiveOldState = oldState;
     if (oldCh && isJoinToCreateChannel(oldCh) && newCh) {
       effectiveOldState = { ...oldState, channelId: null, channel: null };
     }
 
-    // Cap nhat thoi gian cam re voice & BXH tuan (/topvoice)
     if (guild && memberId && isHuman) {
       const sessionKey = guild.id + ':' + memberId;
       const disp = nameOf(member, newState || oldState);
