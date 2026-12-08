@@ -80,8 +80,88 @@ function markDirty() {
   setTimeout(saveLocalNow, 1500);
 }
 
+const BACKUP_SCAN_PAGES = 15; // 15 x 100 = 1.500 tin gan nhat
+
+function isBackupMessage(m, client) {
+  return (
+    m &&
+    m.author &&
+    client.user &&
+    m.author.id === client.user.id &&
+    typeof m.content === 'string' &&
+    m.content.startsWith(BACKUP_MARKER)
+  );
+}
+
+async function fetchPinnedMessages(logCh) {
+  try {
+    if (typeof logCh.messages.fetchPins === 'function') {
+      const res = await logCh.messages.fetchPins();
+      const items = (res && res.items) || [];
+      return items.map((i) => i.message).filter(Boolean);
+    }
+    if (typeof logCh.messages.fetchPinned === 'function') {
+      const col = await logCh.messages.fetchPinned();
+      return col ? [...col.values()] : [];
+    }
+  } catch (_) {}
+  return [];
+}
+
 /**
- * Khoi phuc du lieu tu tin nhan sao luu gan nhat tai #📊│biến-động-số-dư (neu container vua redeploy).
+ * Tim TAT CA tin sao luu cua bot: uu tien tin da ghim, sau do quet lui toi 1.500 tin gan nhat.
+ * (Ban cu chi doc 40 tin gan nhat -> tin sao luu bi nhat ky so du day troi -> mat xu khi restart.)
+ */
+async function findBackupMessages(logCh, client) {
+  const found = new Map();
+  for (const m of await fetchPinnedMessages(logCh)) {
+    if (isBackupMessage(m, client)) found.set(m.id, m);
+  }
+  let before;
+  for (let page = 0; page < BACKUP_SCAN_PAGES; page++) {
+    const batch = await logCh.messages.fetch({ limit: 100, before }).catch(() => null);
+    if (!batch || batch.size === 0) break;
+    for (const m of batch.values()) {
+      if (isBackupMessage(m, client)) found.set(m.id, m);
+    }
+    before = batch.last().id;
+    if (batch.size < 100) break;
+  }
+  return [...found.values()].sort((a, b) => b.createdTimestamp - a.createdTimestamp); // moi nhat truoc
+}
+
+function totalGames(snapshot) {
+  return Object.values((snapshot && snapshot.users) || {}).reduce(
+    (sum, u) => sum + (Number(u && u.gamesPlayed) || 0),
+    0
+  );
+}
+
+/**
+ * Gop nhieu ban sao luu: moi nguoi choi lay ban ghi co gamesPlayed lon nhat
+ * (so van da choi chi tang, bi reset ve 0 khi mat du lieu) -> ban ghi do la ban dung.
+ * Hoa nhau thi giu ban moi hon. Hu Jackpot & lai suat lay tu ban co tong so van lon nhat.
+ */
+function mergeSnapshots(snapshots) {
+  const merged = { users: {}, jackpots: {}, bankMarkets: {} };
+  let best = null;
+  for (const snap of snapshots) {
+    if (!snap || typeof snap !== 'object') continue;
+    for (const [key, u] of Object.entries(snap.users || {})) {
+      const cur = merged.users[key];
+      if (!cur || (Number(u.gamesPlayed) || 0) > (Number(cur.gamesPlayed) || 0)) merged.users[key] = u;
+    }
+    if (!best || totalGames(snap) > totalGames(best)) best = snap;
+  }
+  if (best) {
+    merged.jackpots = best.jackpots || {};
+    merged.bankMarkets = best.bankMarkets || {};
+  }
+  return merged;
+}
+
+/**
+ * Khoi phuc du lieu tu cac tin nhan sao luu tai #📊│biến-động-số-dư (neu container vua redeploy).
  */
 async function initStore(client) {
   discordClientRef = client;
@@ -89,38 +169,46 @@ async function initStore(client) {
     const logCh = await client.channels.fetch(BALANCE_LOG_CHANNEL_ID).catch(() => null);
     if (!logCh || typeof logCh.messages?.fetch !== 'function') return;
 
-    const recent = await logCh.messages.fetch({ limit: 40 }).catch(() => null);
-    if (recent) {
-      const backupMsg = recent.find(
-        (m) =>
-          m.author &&
-          client.user &&
-          m.author.id === client.user.id &&
-          typeof m.content === 'string' &&
-          m.content.startsWith(BACKUP_MARKER)
-      );
-      if (backupMsg) {
-        backupMessageId = backupMsg.id;
-        const att = backupMsg.attachments && backupMsg.attachments.first();
-        if (att && att.url && Object.keys(state.users).length === 0) {
-          const res = await fetch(att.url);
-          if (res.ok) {
-            const remote = await res.json();
-            if (remote && typeof remote === 'object') {
-              state.users = remote.users || {};
-              state.jackpots = remote.jackpots || {};
-              state.bankMarkets = remote.bankMarkets || {};
-              console.log(
-                '[casinoStore] Da khoi phuc du lieu ' +
-                  Object.keys(state.users).length +
-                  ' nguoi choi tu sao luu Discord!'
-              );
-              localDirty = true;
-              saveLocalNow();
-            }
-          }
-        }
+    const backups = await findBackupMessages(logCh, client);
+    // Thu tu: ban moi nhat -> cu nhat, cuoi cung la du lieu hien co trong RAM/file local.
+    const snapshots = [];
+    for (const msg of backups) {
+      const att = msg.attachments && msg.attachments.first();
+      if (!att || !att.url) continue;
+      try {
+        const res = await fetch(att.url);
+        if (res.ok) snapshots.push(await res.json());
+      } catch (err) {
+        console.warn('[casinoStore] Khong tai duoc sao luu ' + msg.id + ':', err && err.message ? err.message : err);
       }
+    }
+    snapshots.push({ users: state.users, jackpots: state.jackpots, bankMarkets: state.bankMarkets });
+
+    if (backups.length > 0) {
+      const merged = mergeSnapshots(snapshots);
+      state.users = merged.users;
+      state.jackpots = merged.jackpots;
+      state.bankMarkets = merged.bankMarkets;
+      console.log(
+        '[casinoStore] Da khoi phuc ' +
+          Object.keys(state.users).length +
+          ' vi tu ' +
+          backups.length +
+          ' tin sao luu Discord!'
+      );
+      localDirty = true;
+      discordDirty = true;
+      saveLocalNow();
+
+      // Dung tin sao luu moi nhat lam ban chinh va ghim lai de lan sau tim ngay.
+      backupMessageId = backups[0].id;
+      if (!backups[0].pinned && typeof backups[0].pin === 'function') {
+        await backups[0].pin().catch((err) =>
+          console.warn('[casinoStore] Khong ghim duoc tin sao luu (can quyen Quan ly tin nhan):', err && err.message ? err.message : err)
+        );
+      }
+    } else {
+      console.log('[casinoStore] Chua co tin sao luu nao tai #bien-dong-so-du.');
     }
   } catch (err) {
     console.warn('[casinoStore] Loi khoi phuc sao luu Discord:', err && err.message ? err.message : err);
@@ -160,6 +248,7 @@ async function syncBackupToDiscord() {
     }
     const sent = await logCh.send({ content, files: [file] });
     backupMessageId = sent.id;
+    await sent.pin().catch(() => {});
   } catch (err) {
     discordDirty = true;
     console.warn('[casinoStore] Loi sao luu len Discord:', err && err.message ? err.message : err);
