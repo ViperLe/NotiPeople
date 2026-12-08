@@ -205,8 +205,9 @@ function logRoomAction(interaction, detailText, ctx) {
 
 function buildPanelPayload() {
   const embed = new EmbedBuilder()
-    .setColor(0xed4245)
+    .setColor(0xff3e8a)
     .setTitle(PANEL_TITLE)
+    .setImage('https://raw.githubusercontent.com/ViperLe/NotiPeople/main/src/banner-voice.jpg')
     .setDescription(
       'Vào kênh <#1579791314432692286> để tạo phòng riêng, sau đó bấm trực tiếp các nút bên dưới để tùy chỉnh phòng voice bạn đang ngồi!\n\n' +
         '**Hàng 1 — Cài đặt phòng**\n' +

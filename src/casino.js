@@ -420,8 +420,9 @@ function buildCasinoCommands() {
 function buildLobbyPayload(guildId) {
   const jackpot = store.getJackpot(guildId || '1558759180968394784');
   const embed = new EmbedBuilder()
-    .setColor(0xf1c40f)
+    .setColor(0xffb800)
     .setTitle(LOBBY_TITLE)
+    .setImage('https://raw.githubusercontent.com/ViperLe/NotiPeople/main/src/banner-casino.jpg')
     .setDescription(
       'Chào mừng đến **Sòng Bạc Hooti Fruitti** *(100% Hooti Xu ảo giải trí — tân thủ tặng ngay `10,000 💶`)*!\n' +
         '🔥 **Hũ Jackpot Chung toàn server:** **`' +
