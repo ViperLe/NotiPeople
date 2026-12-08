@@ -264,6 +264,8 @@ function buildCasinoCommands() {
       .setName('topgiau')
       .setDescription('Bảng Xếp Hạng Đại Gia Hooti Fruitti & Hũ Jackpot hiện tại'),
 
+    buildModMoneyCommand(),
+
     new SlashCommandBuilder()
       .setName('choi')
       .setDescription('Chơi 11 trò chơi Sòng Bạc Hooti Xu cực cuốn!')
@@ -433,7 +435,7 @@ function buildLobbyPayload(guildId) {
         store.formatMoney(jackpot) +
         '`** *(tích lũy liên tục từ Nổ Hũ & Vé Số)*\n\n' +
         '**💵 Kinh tế & Cày Xu (xem thêm tại <#1579802989101715458>)**\n' +
-        '`/vi` • `/kiemtien` *(Daily / Work / Crime / Hustle / Mở Hộp VIP / Cứu trợ)* • `/bank` • `/cuop` • `/chuyenxu` • `/topgiau`\n\n' +
+        '`/vi` • `/kiemtien` *(Daily / Work / Crime / Hustle / Mở Hộp VIP / Cứu trợ)* • `/bank` • `/cuop` • `/chuyenxu` • `/topgiau` • 🛡️ Mod: `/chinhxu`\n\n' +
         '**🎮 11 Trò Chơi Nâng Cấp (Bấm nút bên dưới hoặc gõ `/choi`)**\n' +
         '🎲 **Tài Xỉu** (`x2 / Bão x15`) • 🦀 **Bầu Cua** (`x2–x4`) • 🃏 **Xì Dách 21** (`Rút/Dằn/Gấp đôi`)\n' +
         '💣 **Dò Mìn 3×3** (`Cash Out`) • 🎴 **Baccarat** (`Cái/Con/Hòa x8`) • 🎰 **Nổ Hũ Jackpot**\n' +
@@ -2220,7 +2222,179 @@ async function startSolo(interaction, opponent, rawBet) {
 // MAIN SLASH COMMAND ROUTER
 // ============================================================================
 
-const CASINO_CMD_NAMES = new Set(['vi', 'kiemtien', 'bank', 'cuop', 'chuyenxu', 'topgiau', 'choi']);
+// ============================================================================
+// 🛡️ /chinhxu — MOD CONG / TRU / DAT LAI XU CHO THANH VIEN
+// ============================================================================
+
+// Ten role duoc phep dung /chinhxu (khong phan biet hoa thuong), them qua bien moi truong MOD_ROLE_NAMES="mod,admin".
+const MOD_ROLE_NAMES = (process.env.MOD_ROLE_NAMES || 'mod')
+  .split(',')
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+const MOD_MAX_PER_ACTION = 10_000_000; // chan go nham them so 0
+
+function buildModMoneyCommand() {
+  const addCommon = (sc, amountHint) =>
+    sc
+      .addUserOption((o) => o.setName('nguoi').setDescription('Thành viên cần chỉnh xu').setRequired(true))
+      .addStringOption((o) => o.setName('so_tien').setDescription(amountHint).setRequired(true))
+      .addStringOption((o) =>
+        o
+          .setName('noi')
+          .setDescription('Chỉnh ở Ví tiền mặt hay Ngân hàng (mặc định: Ví)')
+          .setRequired(false)
+          .addChoices({ name: '👛 Ví tiền mặt (Cash)', value: 'cash' }, { name: '🏦 Ngân hàng (Bank)', value: 'bank' })
+      )
+      .addStringOption((o) =>
+        o.setName('ly_do').setDescription('Lý do (hiện trong nhật ký số dư)').setRequired(false).setMaxLength(100)
+      );
+
+  return new SlashCommandBuilder()
+    .setName('chinhxu')
+    .setDescription('🛡️ [MOD] Cộng / Trừ / Đặt lại Hooti Xu cho thành viên')
+    .addSubcommand((sc) =>
+      addCommon(sc.setName('cong').setDescription('➕ Cộng xu cho thành viên'), 'Số xu cộng thêm (VD: 5000, 50k, 1m)')
+    )
+    .addSubcommand((sc) =>
+      addCommon(sc.setName('tru').setDescription('➖ Trừ xu của thành viên'), 'Số xu trừ đi (VD: 5000, 50k, all = trừ hết)')
+    )
+    .addSubcommand((sc) =>
+      addCommon(sc.setName('dat').setDescription('✏️ Đặt lại số xu chính xác'), 'Số xu mới (VD: 0, 10000, 100k)')
+    );
+}
+
+function isServerAdmin(member) {
+  return Boolean(member && member.permissions && member.permissions.has && (member.permissions.has('Administrator') || member.permissions.has('ManageGuild')));
+}
+
+function isModMember(member) {
+  if (!member) return false;
+  if (isServerAdmin(member)) return true;
+  const isModName = (r) => Boolean(r) && MOD_ROLE_NAMES.includes(String(r.name || '').trim().toLowerCase());
+  if (member.roles && member.roles.cache) return member.roles.cache.some(isModName);
+  // Member dang API thuan (chua cache): roles la mang ID
+  if (Array.isArray(member.roles) && member.guild && member.guild.roles) {
+    return member.roles.some((id) => isModName(member.guild.roles.cache.get(id)));
+  }
+  return false;
+}
+
+/** Doc so xu cho mod: 5000 / 5k / 1.5m / 1,000,000 / all (chi dung cho tru). Cho phep 0 khi dat lai. */
+function parseModAmount(raw, { allowZero = false, allValue = null } = {}) {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[,_\s]/g, '');
+  if (!s) return { error: '❌ Hãy nhập số xu!' };
+  if (s === 'all' || s === 'het' || s === 'max') {
+    if (allValue === null) return { error: '❌ `all` chỉ dùng được khi **trừ** xu.' };
+    return { amount: Math.max(0, Math.floor(allValue)) };
+  }
+  let mult = 1;
+  let numStr = s;
+  if (numStr.endsWith('k')) {
+    mult = 1_000;
+    numStr = numStr.slice(0, -1);
+  } else if (numStr.endsWith('m')) {
+    mult = 1_000_000;
+    numStr = numStr.slice(0, -1);
+  }
+  const n = Number(numStr);
+  if (!Number.isFinite(n) || n < 0 || (!allowZero && n === 0)) {
+    return { error: '❌ Số xu không hợp lệ! Ví dụ: `5000`, `50k`, `1m`.' };
+  }
+  const amount = Math.floor(n * mult);
+  if (amount > MOD_MAX_PER_ACTION) {
+    return { error: '❌ Mỗi lần chỉnh tối đa **' + store.formatMoney(MOD_MAX_PER_ACTION) + '** (tránh gõ nhầm thêm số 0).' };
+  }
+  return { amount };
+}
+
+async function handleModMoney(interaction) {
+  const guild = interaction.guild;
+  const mod = interaction.user;
+  const member = interaction.member;
+
+  if (!isModMember(member)) {
+    return interaction.reply({
+      content: '⛔ Chỉ thành viên có role **' + MOD_ROLE_NAMES.join(' / ') + '** (hoặc Admin server) mới dùng được `/chinhxu`.',
+      flags: EPHEMERAL_FLAG
+    });
+  }
+
+  const sub = interaction.options.getSubcommand();
+  const target = interaction.options.getUser('nguoi', true);
+  const where = interaction.options.getString('noi') || 'cash';
+  const reasonText = (interaction.options.getString('ly_do') || '').trim();
+
+  if (target.bot) {
+    return interaction.reply({ content: '❌ Không chỉnh xu cho bot được!', flags: EPHEMERAL_FLAG });
+  }
+  if (target.id === mod.id && !isServerAdmin(member)) {
+    return interaction.reply({
+      content: '⛔ Mod không tự chỉnh xu cho chính mình — nhờ một mod khác hoặc Admin server nhé!',
+      flags: EPHEMERAL_FLAG
+    });
+  }
+
+  const p = store.getProfile(guild.id, target.id, target.username);
+  if (where === 'bank') store.accrueUserInterest(guild.id, p); // chot lai tren so du cu truoc khi chinh
+
+  const field = where === 'bank' ? 'bank' : 'cash';
+  const before = Math.max(0, Math.floor(Number(p[field]) || 0));
+  const parsed = parseModAmount(interaction.options.getString('so_tien', true), {
+    allowZero: sub === 'dat',
+    allValue: sub === 'tru' ? before : null
+  });
+  if (parsed.error) return interaction.reply({ content: parsed.error, flags: EPHEMERAL_FLAG });
+
+  let after = before;
+  if (sub === 'cong') after = before + parsed.amount;
+  else if (sub === 'tru') after = Math.max(0, before - parsed.amount);
+  else if (sub === 'dat') after = parsed.amount;
+
+  const delta = after - before;
+  if (delta === 0) {
+    return interaction.reply({
+      content: 'ℹ️ Số dư ' + (field === 'bank' ? 'Ngân hàng' : 'Ví') + ' của <@' + target.id + '> vẫn là **' + store.formatMoney(before) + '**, không có gì thay đổi.',
+      flags: EPHEMERAL_FLAG,
+      allowedMentions: { parse: [] }
+    });
+  }
+
+  p[field] = after;
+  store.markDirty();
+
+  const actionLabel = sub === 'cong' ? 'cộng' : sub === 'tru' ? 'trừ' : 'đặt lại';
+  const placeLabel = field === 'bank' ? 'Ngân hàng 🏦' : 'Ví tiền mặt 👛';
+  const logReason = '🛡️ Mod ' + mod.username + ' ' + actionLabel + ' xu' + (reasonText ? ' — ' + reasonText : '');
+  store.postBalanceLog(
+    interaction.client,
+    guild,
+    target,
+    field === 'cash' ? delta : 0,
+    field === 'bank' ? delta : 0,
+    logReason,
+    p
+  );
+
+  const embed = new EmbedBuilder()
+    .setColor(delta > 0 ? 0x57f287 : 0xed4245)
+    .setTitle('🛡️ Mod điều chỉnh Hooti Xu')
+    .setDescription(
+      '👮 **Mod:** <@' + mod.id + '>\n' +
+        '👤 **Thành viên:** <@' + target.id + '>\n' +
+        '📍 **Nơi chỉnh:** ' + placeLabel + '\n' +
+        '💱 **Thao tác:** ' + actionLabel + ' **`' + (delta > 0 ? '+' : '-') + store.formatMoney(Math.abs(delta)) + '`**\n' +
+        '💼 **Số dư:** `' + store.formatMoney(before) + '` ➜ `' + store.formatMoney(after) + '`' +
+        (reasonText ? '\n📝 **Lý do:** ' + reasonText : '')
+    )
+    .setTimestamp();
+
+  return interaction.reply({ embeds: [embed], allowedMentions: { users: [target.id] } });
+}
+
+const CASINO_CMD_NAMES = new Set(['vi', 'kiemtien', 'bank', 'cuop', 'chuyenxu', 'topgiau', 'choi', 'chinhxu']);
 
 function isCasinoCommand(cmdName) {
   return CASINO_CMD_NAMES.has(cmdName);
@@ -2238,6 +2412,10 @@ async function handleSlashCommand(interaction, ctx) {
 
   const cmd = interaction.commandName;
   const user = interaction.user;
+
+  if (cmd === 'chinhxu') {
+    return handleModMoney(interaction);
+  }
 
   if (cmd === 'vi') {
     const target = interaction.options.getUser('thanh_vien') || user;
