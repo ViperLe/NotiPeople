@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 7 lenh Slash tuong tac truc tiep trong voice & chat:
+ * 7 lenh Slash tuong tac truc tiep trong voice & chat + ghi log ai vua dung lenh vao #thong-bao-notipeople:
  *  - /say <noi_dung> [giong]     : Doc len trong phong voice (mac dinh: Nam mien Bac chuan VN)
  *  - /quay [ly_do]               : Vong quay may man (Wheel of Names that co pop-up & phao giay)
  *  - /khia <thanh_vien>          : Tha cau ca khia ngau nhien va doc to trong voice
@@ -21,6 +21,7 @@ const {
   MessageFlags
 } = require('discord.js');
 const { spokenNameOf, nameOf, pickRandomAction } = require('./voiceLogic');
+const { resolveNotifyChannel } = require('./notify');
 const { SOUNDS, getSoundBuffer } = require('./soundboard');
 const voiceStats = require('./voiceStats');
 const wheelWeb = require('./wheelWeb');
@@ -29,9 +30,8 @@ const randomTopic = require('./randomTopic');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
 
-// Trang thai Vote 2 Phe (Debate) va Ghe Nong 60 giay (luu trong RAM, toi da 100 phien gan nhat)
-const topicPolls = new Map(); // messageId -> { topicId, requestedCategory, votesA: Set, votesB: Set }
-const hotSeats = new Map(); // messageId -> { targetId, targetSpoken, topicTitle, expiresAt, neededForDare, passVotes: Set, dareVotes: Set, punished: boolean }
+const topicPolls = new Map();
+const hotSeats = new Map();
 const MAX_ACTIVE_STATES = 100;
 
 function trimMap(map) {
@@ -62,6 +62,40 @@ function pickRandom(arr) {
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/**
+ * Ghi log ai vua su dung lenh / nut bot vao kenh #thong-bao-notipeople (chay ngam, khong ping, 0ms tre).
+ */
+function logBotActivity(interaction, detailText, ctx) {
+  const guild = interaction && interaction.guild;
+  if (!guild || !ctx || !ctx.config) return;
+
+  const actorMember = interaction.member || { user: interaction.user };
+  const actorSpoken = spokenNameOf(actorMember, null, ctx.config);
+  const actorId = interaction.user && interaction.user.id;
+  const where = interaction.channelId ? ' tại <#' + interaction.channelId + '>' : '';
+
+  const line =
+    '🛠️ **' +
+    actorSpoken +
+    '**' +
+    (actorId ? ' (<@' + actorId + '>)' : '') +
+    ' ' +
+    detailText +
+    where;
+
+  resolveNotifyChannel(guild, ctx.config)
+    .then((notifyCh) => {
+      if (!notifyCh) return;
+      return notifyCh.send({
+        content: line,
+        allowedMentions: { parse: [] }
+      });
+    })
+    .catch((err) => {
+      console.warn('[log] Khong gui duoc log lenh bot:', err && err.message ? err.message : err);
+    });
 }
 
 function buildCommandsJson() {
@@ -396,6 +430,7 @@ async function sendTopicCard(interaction, category, speakVoice, ctx) {
       });
     }
   }
+  return topic;
 }
 
 async function sendTodCard(interaction, mode, explicitUser, ctx, options = {}) {
@@ -462,6 +497,8 @@ async function sendTodCard(interaction, mode, explicitUser, ctx, options = {}) {
       voiceEngine: 'edge'
     });
   }
+
+  return { targetSpoken, type: picked.type };
 }
 
 async function handleButton(interaction, ctx) {
@@ -471,20 +508,22 @@ async function handleButton(interaction, ctx) {
   // 1. Nut bam choi tiep Truth or Dare
   if (cid.startsWith('tod:')) {
     const mode = cid.slice(4);
-    await sendTodCard(interaction, mode, null, ctx);
+    const res = await sendTodCard(interaction, mode, null, ctx);
+    logBotActivity(interaction, 'vừa bấm nút **`/tod ' + mode + '`** (lượt của **' + res.targetSpoken + '**)', ctx);
     return;
   }
 
   // 2. Nut doi chu de Random Topic
   if (cid.startsWith('topic:reroll:')) {
     const category = cid.slice('topic:reroll:'.length) || 'random';
-    await sendTopicCard(interaction, category, true, ctx);
+    const topic = await sendTopicCard(interaction, category, true, ctx);
+    logBotActivity(interaction, 'vừa bấm **Đổi chủ đề** (`' + category + '` → *' + topic.title + '*)', ctx);
     return;
   }
 
   // 3. Vote 2 Phe truc tiep (Debate Poll: A / B)
   if (cid.startsWith('topic:vote:')) {
-    const parts = cid.split(':'); // ['topic', 'vote', topicId, 'A'|'B']
+    const parts = cid.split(':');
     const topicId = parts[2];
     const side = parts[3];
     const topic = randomTopic.getTopicById(topicId);
@@ -560,6 +599,8 @@ async function handleButton(interaction, ctx) {
         '**'
     });
 
+    logBotActivity(interaction, 'vừa bấm **Đọc kết quả Vote** (*' + topic.title + '*)', ctx);
+
     const vc = findTargetVoiceChannel(interaction);
     if (vc) {
       const speech =
@@ -576,7 +617,7 @@ async function handleButton(interaction, ctx) {
     return;
   }
 
-  // 5. Ghe Nong 60 giay (Chi dinh nguoi mo bat + Ban giam khao cham Dat / Phat Dare!)
+  // 5. Ghe Nong 60 giay
   if (cid.startsWith('topic:pick:')) {
     const topicId = cid.slice('topic:pick:'.length);
     const topic = randomTopic.getTopicById(topicId);
@@ -617,6 +658,8 @@ async function handleButton(interaction, ctx) {
       trimMap(hotSeats);
     }
 
+    logBotActivity(interaction, 'vừa bật **⏱️ Ghế Nóng 60s** (người bị chọn: **' + spoken + '**)', ctx);
+
     const speech =
       'Hí anh em, ghế nóng 60 giây rơi trúng ' +
       spoken +
@@ -630,7 +673,7 @@ async function handleButton(interaction, ctx) {
     return;
   }
 
-  // 6. Cham diem Ghe Nong 60 giay (👍 Dat / 🍅 Ne -> Phat Dare tu dong!)
+  // 6. Cham diem Ghe Nong 60 giay
   if (cid === 'hotseat:pass' || cid === 'hotseat:dare') {
     const msgId = interaction.message && interaction.message.id;
     const seat = hotSeats.get(msgId);
@@ -656,7 +699,6 @@ async function handleButton(interaction, ctx) {
       return;
     }
 
-    // Vote 🍅 Phat Dare!
     seat.passVotes.delete(uid);
     if (seat.dareVotes.has(uid)) seat.dareVotes.delete(uid);
     else seat.dareVotes.add(uid);
@@ -669,6 +711,7 @@ async function handleButton(interaction, ctx) {
     await interaction.update(buildHotSeatPayload(seat));
 
     if (triggerDare) {
+      logBotActivity(interaction, 'vừa chốt phiếu 🍅 **Phạt Dare Ghế Nóng** cho **' + seat.targetSpoken + '**', ctx);
       const targetUser = await interaction.client.users.fetch(seat.targetId).catch(() => ({
         id: seat.targetId,
         username: seat.targetSpoken,
@@ -729,6 +772,8 @@ async function handleButton(interaction, ctx) {
         content: '🧵 Đã mở Thread bàn luận 24h: <#' + thread.id + '> — vào chém gió ngay thôi!',
         flags: EPHEMERAL_FLAG
       });
+
+      logBotActivity(interaction, 'vừa mở **Thread 24h** <#' + thread.id + '>', ctx);
     } catch (err) {
       console.error('[topic thread] Loi tao thread:', err && err.message ? err.message : err);
       await interaction.reply({
@@ -775,6 +820,12 @@ async function handleInteraction(interaction, ctx) {
         content: '🤫 Đang đọc lén trong **' + vc.name + '**: *"' + text + '"*',
         flags: EPHEMERAL_FLAG
       });
+
+      logBotActivity(
+        interaction,
+        'vừa dùng lệnh **`/say`** *(giọng: `' + voiceChoice + '`, phòng: **' + vc.name + '**)* — nội dung: *"' + text + '"*',
+        ctx
+      );
 
       const speakOpts = {
         keepConnected: Boolean(config.stayInVoiceChannelId),
@@ -823,6 +874,18 @@ async function handleInteraction(interaction, ctx) {
       const winner = humans[winnerIdx];
       const winnerSpoken = spokenNames[winnerIdx];
       const winnerDisplay = nameOf(winner, null);
+
+      logBotActivity(
+        interaction,
+        'vừa dùng lệnh **`/quay`**' +
+          (reason ? ' *(lý do: ' + reason + ')*' : '') +
+          ' tại phòng **' +
+          vc.name +
+          '** → trúng **' +
+          winnerSpoken +
+          '**',
+        ctx
+      );
 
       const spin = wheelWeb.createSpin({
         reason: reason || 'Vòng quay nhân phẩm',
@@ -953,6 +1016,8 @@ async function handleInteraction(interaction, ctx) {
         content: '🔥 <@' + targetUser.id + '> — *' + roast + '*'
       });
 
+      logBotActivity(interaction, 'vừa dùng lệnh **`/khia`** nhắm vào **' + targetSpoken + '**', ctx);
+
       if (vc) {
         console.log('[slash /khia] ' + roast);
         voiceSpeak.speak(vc, roast, 'vi', {
@@ -988,6 +1053,12 @@ async function handleInteraction(interaction, ctx) {
         flags: EPHEMERAL_FLAG
       });
 
+      logBotActivity(
+        interaction,
+        'vừa dùng lệnh **`/sound`** (`' + info.label + '`) tại phòng **' + vc.name + '**',
+        ctx
+      );
+
       console.log('[slash /sound] ' + soundId + ' -> ' + vc.name);
       const mp3Buf = await getSoundBuffer(soundId);
       if (mp3Buf) {
@@ -1007,6 +1078,8 @@ async function handleInteraction(interaction, ctx) {
           flags: EPHEMERAL_FLAG
         });
       }
+
+      logBotActivity(interaction, 'vừa dùng lệnh **`/topvoice`**', ctx);
 
       const { weekKey, rows } = voiceStats.getLeaderboard(guild.id, voiceSessions, 10);
       if (!rows.length) {
@@ -1057,7 +1130,12 @@ async function handleInteraction(interaction, ctx) {
     if (cmd === 'tod') {
       const mode = interaction.options.getString('che_do') || 'random';
       const targetUser = interaction.options.getUser('thanh_vien') || null;
-      await sendTodCard(interaction, mode, targetUser, ctx);
+      const res = await sendTodCard(interaction, mode, targetUser, ctx);
+      logBotActivity(
+        interaction,
+        'vừa dùng lệnh **`/tod`** *(chế độ: `' + res.type + '`, lượt của **' + res.targetSpoken + '**)*',
+        ctx
+      );
       return;
     }
 
@@ -1066,7 +1144,12 @@ async function handleInteraction(interaction, ctx) {
       const category = interaction.options.getString('the_loai') || 'random';
       const speakOpt = interaction.options.getBoolean('doc_voice');
       const speakVoice = speakOpt === null ? true : speakOpt;
-      await sendTopicCard(interaction, category, speakVoice, ctx);
+      const topic = await sendTopicCard(interaction, category, speakVoice, ctx);
+      logBotActivity(
+        interaction,
+        'vừa dùng lệnh **`/topic`** *(`' + topic.category + '` — ' + topic.title + ')*',
+        ctx
+      );
       return;
     }
   } catch (err) {
