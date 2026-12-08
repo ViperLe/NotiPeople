@@ -1,10 +1,10 @@
 'use strict';
 
 const http = require('http');
-const { Client, GatewayIntentBits, ChannelType, PermissionsBitField } = require('discord.js');
+const { Client, GatewayIntentBits } = require('discord.js');
 const { loadConfig } = require('./config');
 const { classify, stripMarkdown, spokenNameOf, nameOf } = require('./voiceLogic');
-const { sendVoiceNotify, resolveNotifyChannel } = require('./notify');
+const { sendVoiceNotify } = require('./notify');
 const voiceSpeak = require('./voiceSpeak');
 const voiceStats = require('./voiceStats');
 const commands = require('./commands');
@@ -13,17 +13,10 @@ const wheelWeb = require('./wheelWeb');
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
 
-// Kenh "Join to Create" (➕ Tạo Phòng Voice) ho tro tao NHIEU phong song song cho nhieu thanh vien
-const DEFAULT_JTC_CHANNEL_ID = '1579543554160595046';
-const TEMP_ROOM_PREFIX = '🔊 Phòng của ';
-
 const hypedChannels = new Set();
 const voiceSessions = new Map();
-const tempVoiceChannels = new Map(); // channelId -> { ownerId, createdAt }
-const tempCleanupTimers = new Map(); // channelId -> Timeout
-const jtcCreatingUsers = new Set();
 
-// Theo doi Thread Random Topic tu huy sau 24h (nhac truoc 15 phut, giong hooti-tamsu-bot)
+// Theo doi Thread Random Topic tu huy sau 24h (nhac truoc 15 phut)
 const expiringThreads = new Map(); // threadId -> { guildId, expiresAt, warned }
 
 function registerExpiringThread(threadId, guildId, expiresAt) {
@@ -100,147 +93,22 @@ function countHumans(channel) {
   return channel.members.filter((m) => m && m.user && !m.user.bot).size;
 }
 
-function isJoinToCreateChannel(channel) {
+/**
+ * Nhan dien kenh cho Join-to-Create cua ChannelBot (bo qua khong doc chao o kenh cho,
+ * chi doc chao khi ChannelBot da keo nguoi dung sang phong voice moi duoc tao!).
+ */
+function isJtcLobbyChannel(channel) {
   if (!channel) return false;
-  const jtcId = process.env.JOIN_TO_CREATE_CHANNEL_ID || DEFAULT_JTC_CHANNEL_ID;
-  if (jtcId && channel.id === jtcId) return true;
+  if (process.env.JOIN_TO_CREATE_CHANNEL_ID && channel.id === process.env.JOIN_TO_CREATE_CHANNEL_ID) {
+    return true;
+  }
   const n = String(channel.name || '').toLowerCase();
-  return n.includes('tạo phòng') || n.includes('join to create');
-}
-
-function isTempVoiceChannel(channel) {
-  if (!channel) return false;
-  if (tempVoiceChannels.has(channel.id)) return true;
-  return String(channel.name || '').startsWith(TEMP_ROOM_PREFIX);
-}
-
-function buildUniqueRoomName(guild, spokenName) {
-  const base = (TEMP_ROOM_PREFIX + spokenName).slice(0, 88);
-  const existingNames = new Set(
-    Array.from(guild.channels.cache.values())
-      .filter((c) => c && typeof c.isVoiceBased === 'function' && c.isVoiceBased())
-      .map((c) => String(c.name || '').toLowerCase())
+  return (
+    n.includes('join to create') ||
+    n.includes('tạo phòng') ||
+    n.includes('create channel') ||
+    n.includes('create vc')
   );
-  if (!existingNames.has(base.toLowerCase())) return base;
-  for (let i = 2; i <= 50; i++) {
-    const candidate = base + ' #' + i;
-    if (!existingNames.has(candidate.toLowerCase())) return candidate;
-  }
-  return base + ' #' + Date.now().toString().slice(-3);
-}
-
-function cancelCleanupTempChannel(channelId) {
-  const timer = tempCleanupTimers.get(channelId);
-  if (timer) {
-    clearTimeout(timer);
-    tempCleanupTimers.delete(channelId);
-  }
-}
-
-function scheduleCleanupTempChannel(channel, delayMs = 1500) {
-  if (!channel || !isTempVoiceChannel(channel)) return;
-  cancelCleanupTempChannel(channel.id);
-
-  const timer = setTimeout(async () => {
-    tempCleanupTimers.delete(channel.id);
-    try {
-      const fresh = channel.guild.channels.cache.get(channel.id);
-      if (!fresh) {
-        tempVoiceChannels.delete(channel.id);
-        return;
-      }
-      if (countHumans(fresh) === 0) {
-        voiceSpeak.leaveGuild(channel.guild.id, fresh.id);
-        await fresh.delete('Phong Join-to-Create da trong').catch(() => {});
-        tempVoiceChannels.delete(fresh.id);
-        hypedChannels.delete(fresh.id);
-        console.log('[jtc] Da xoa phong tam trong: ' + fresh.name + ' (con ' + tempVoiceChannels.size + ' phong dang mo)');
-      }
-    } catch (_) {}
-  }, delayMs);
-
-  tempCleanupTimers.set(channel.id, timer);
-}
-
-async function handleJoinToCreate(guild, member, jtcChannel) {
-  if (!guild || !member || !jtcChannel) return;
-  const lockKey = guild.id + ':' + member.id;
-  if (jtcCreatingUsers.has(lockKey)) return;
-  jtcCreatingUsers.add(lockKey);
-
-  try {
-    const spoken = spokenNameOf(member, null, config);
-    const roomName = buildUniqueRoomName(guild, spoken);
-
-    const overwrites = [
-      {
-        id: member.id,
-        allow: [
-          PermissionsBitField.Flags.ManageChannels,
-          PermissionsBitField.Flags.MoveMembers,
-          PermissionsBitField.Flags.Connect,
-          PermissionsBitField.Flags.Speak,
-          PermissionsBitField.Flags.ViewChannel
-        ]
-      }
-    ];
-    if (client.user) {
-      overwrites.push({
-        id: client.user.id,
-        allow: [
-          PermissionsBitField.Flags.ManageChannels,
-          PermissionsBitField.Flags.MoveMembers,
-          PermissionsBitField.Flags.Connect,
-          PermissionsBitField.Flags.Speak,
-          PermissionsBitField.Flags.ViewChannel
-        ]
-      });
-    }
-
-    const created = await guild.channels.create({
-      name: roomName,
-      type: ChannelType.GuildVoice,
-      parent: jtcChannel.parentId || undefined,
-      permissionOverwrites: overwrites,
-      reason: 'Join to Create da phong boi ' + nameOf(member, null)
-    });
-
-    tempVoiceChannels.set(created.id, { ownerId: member.id, createdAt: Date.now() });
-    console.log(
-      '[jtc] Da tao phong rieng: ' +
-        created.name +
-        ' (' +
-        created.id +
-        ') | Tong phong tam dang mo: ' +
-        tempVoiceChannels.size
-    );
-
-    try {
-      await member.voice.setChannel(created);
-    } catch (moveErr) {
-      console.warn(
-        '[jtc] Khong tu keo ' + spoken + ' sang phong moi (thieu quyen Move Members):',
-        moveErr && moveErr.message ? moveErr.message : moveErr
-      );
-      const notifyCh = await resolveNotifyChannel(guild, config);
-      if (notifyCh) {
-        notifyCh
-          .send(
-            '✨ Đã tạo phòng riêng <#' +
-              created.id +
-              '> cho **' +
-              spoken +
-              '** — bấm vào phòng để dùng nhé! *(Mẹo: Bật quyền **Move Members** cho role `NotiPeople` để bot tự kéo sang ngay.)*'
-          )
-          .catch(() => {});
-      }
-      scheduleCleanupTempChannel(created, 45_000);
-    }
-  } catch (err) {
-    console.error('[jtc] Loi tao phong Join-to-Create:', err && err.message ? err.message : err);
-  } finally {
-    setTimeout(() => jtcCreatingUsers.delete(lockKey), 1500);
-  }
 }
 
 function seedExistingVoiceSessions() {
@@ -249,15 +117,8 @@ function seedExistingVoiceSessions() {
     for (const channel of guild.channels.cache.values()) {
       if (!channel || typeof channel.isVoiceBased !== 'function' || !channel.isVoiceBased()) continue;
       if (config.ignoreAfkChannel && guild.afkChannelId === channel.id) continue;
+      if (isJtcLobbyChannel(channel)) continue;
       if (!channel.members) continue;
-
-      if (String(channel.name || '').startsWith(TEMP_ROOM_PREFIX)) {
-        tempVoiceChannels.set(channel.id, { ownerId: null, createdAt: now });
-        if (countHumans(channel) === 0) {
-          scheduleCleanupTempChannel(channel, 3000);
-          continue;
-        }
-      }
 
       const humans = countHumans(channel);
       if (humans >= HYPE_MEMBER_THRESHOLD) {
@@ -266,10 +127,6 @@ function seedExistingVoiceSessions() {
 
       for (const member of channel.members.values()) {
         if (!member || !member.user || (config.ignoreBots && member.user.bot)) continue;
-        if (isJoinToCreateChannel(channel)) {
-          handleJoinToCreate(guild, member, channel).catch(() => {});
-          continue;
-        }
         const key = guild.id + ':' + member.id;
         if (!voiceSessions.has(key)) {
           voiceSessions.set(key, {
@@ -337,7 +194,7 @@ async function onReady() {
   console.log(' Bot da online: ' + client.user.tag);
   console.log(' Dang o trong: ' + client.guilds.cache.size + ' server');
   console.log(' Kenh thong bao: ' + (config.notifyChannelId || '#' + config.notifyChannelName + ' (tu dong tim)'));
-  console.log(' Join-to-Create (da phong): ' + (process.env.JOIN_TO_CREATE_CHANNEL_ID || DEFAULT_JTC_CHANNEL_ID));
+  console.log(' Che do Join-to-Create: Tuong thich ChannelBot (tu bo qua kenh cho & hoat dong moi phong moi)');
   console.log(
     ' Doc ten bang giong noi: ' +
       (config.voiceSpeak
@@ -419,36 +276,27 @@ client.on('voiceStateUpdate', async (oldState, newState) => {
     const oldCh = oldState && oldState.channel;
     const newCh = newState && newState.channel;
 
-    if (isHuman && newCh && isTempVoiceChannel(newCh)) {
-      cancelCleanupTempChannel(newCh.id);
+    // Bo qua kenh cho Join-to-Create cua ChannelBot (khong bao/doc o kenh cho, cho ChannelBot keo sang phong moi!)
+    if (newCh && isJtcLobbyChannel(newCh)) {
+      return;
     }
-
-    if (oldCh && oldId && oldId !== newId && isTempVoiceChannel(oldCh)) {
-      if (countHumans(oldCh) === 0) {
-        scheduleCleanupTempChannel(oldCh, 1500);
-      }
-    }
-
-    if (isHuman && newCh && newId !== oldId && isJoinToCreateChannel(newCh)) {
-      handleJoinToCreate(guild, member, newCh);
+    if (oldCh && isJtcLobbyChannel(oldCh) && !newCh) {
       return;
     }
 
-    if (oldCh && isJoinToCreateChannel(oldCh) && !newCh) {
-      return;
-    }
-
+    // Khi ChannelBot keo user tu kenh cho sang phong moi -> xem nhu 1 lan "join" tu nhien vao phong moi!
     let effectiveOldState = oldState;
-    if (oldCh && isJoinToCreateChannel(oldCh) && newCh) {
+    if (oldCh && isJtcLobbyChannel(oldCh) && newCh) {
       effectiveOldState = { ...oldState, channelId: null, channel: null };
     }
 
+    // Cap nhat thoi gian cam re voice & BXH tuan (/topvoice)
     if (guild && memberId && isHuman) {
       const sessionKey = guild.id + ':' + memberId;
       const disp = nameOf(member, newState || oldState);
       const spoken = spokenNameOf(member, newState || oldState, config);
 
-      if ((!oldId || (oldCh && isJoinToCreateChannel(oldCh))) && newId) {
+      if ((!oldId || (oldCh && isJtcLobbyChannel(oldCh))) && newId) {
         voiceSessions.set(sessionKey, {
           guildId: guild.id,
           userId: memberId,
@@ -554,7 +402,6 @@ if (process.env.PORT) {
         JSON.stringify({
           status: 'ok',
           bot: client.user ? client.user.tag : 'starting',
-          activeTempRooms: tempVoiceChannels.size,
           uptimeSeconds: Math.floor(process.uptime())
         })
       );
