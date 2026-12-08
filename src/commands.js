@@ -28,6 +28,7 @@ const wheelWeb = require('./wheelWeb');
 const truthOrDare = require('./truthOrDare');
 const randomTopic = require('./randomTopic');
 const roomPanel = require('./roomPanel');
+const casino = require('./casino');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
 
@@ -212,7 +213,9 @@ function buildCommandsJson() {
 
     new SlashCommandBuilder()
       .setName('roompanel')
-      .setDescription('Đăng hoặc làm mới bảng điều khiển 15 nút chỉnh phòng Voice')
+      .setDescription('Đăng hoặc làm mới bảng điều khiển 15 nút chỉnh phòng Voice'),
+
+    ...casino.buildCasinoCommands()
   ].map((cmd) => cmd.toJSON());
 }
 
@@ -798,6 +801,11 @@ async function handleInteraction(interaction, ctx) {
     return;
   }
 
+  if (casino.isCasinoInteraction(interaction)) {
+    await casino.handleInteraction(interaction, ctx);
+    return;
+  }
+
   if (typeof interaction.isButton === 'function' && interaction.isButton()) {
     try {
       await handleButton(interaction, ctx);
@@ -1168,6 +1176,12 @@ async function handleInteraction(interaction, ctx) {
       const payload = roomPanel.buildPanelPayload();
       await interaction.reply(payload);
       logBotActivity(interaction, 'vừa đăng **Bảng điều khiển phòng Voice (15 nút)**', ctx);
+      return;
+    }
+
+    // 9–15. He thong Song Bac & Kinh Te Hooti Xu (/vi, /kiemtien, /bank, /cuop, /chuyenxu, /topgiau, /choi)
+    if (casino.isCasinoCommand(cmd)) {
+      await casino.handleSlashCommand(interaction, ctx);
       return;
     }
   } catch (err) {

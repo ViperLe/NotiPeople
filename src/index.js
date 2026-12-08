@@ -10,6 +10,8 @@ const voiceStats = require('./voiceStats');
 const commands = require('./commands');
 const wheelWeb = require('./wheelWeb');
 const roomPanel = require('./roomPanel');
+const casinoStore = require('./casinoStore');
+const casino = require('./casino');
 
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
@@ -278,7 +280,7 @@ async function onReady() {
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic, /roompanel');
+  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic, /roompanel + Song Bac (/choi, /vi, /kiemtien, /bank, /cuop, /chuyenxu, /topgiau)');
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
   console.log(' Nhan Ctrl + C de tat bot.');
@@ -286,8 +288,10 @@ async function onReady() {
 
   seedExistingVoiceSessions();
   roomPanel.seedExistingRooms(client);
+  await casinoStore.initStore(client);
   await commands.registerCommands(client);
   await roomPanel.ensurePanelInChannel(client);
+  await casino.ensureLobbyInChannel(client);
 
   setInterval(() => {
     checkVoiceMarathon().catch((err) => {
