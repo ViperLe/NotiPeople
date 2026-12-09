@@ -29,6 +29,7 @@ const truthOrDare = require('./truthOrDare');
 const randomTopic = require('./randomTopic');
 const roomPanel = require('./roomPanel');
 const casino = require('./casino');
+const gtaCity = require('./gtaCity');
 const messageAudit = require('./messageAudit');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
@@ -108,115 +109,133 @@ function buildCommandsJson() {
   }));
 
   return [
+    // 1. /voice — Gom toan bo lenh Voice & Phong Voice
     new SlashCommandBuilder()
-      .setName('say')
-      .setDescription('Đọc lén một câu bất kỳ trong phòng voice (ẩn người gõ)')
-      .addStringOption((opt) =>
-        opt
-          .setName('noi_dung')
-          .setDescription('Câu bạn muốn bot đọc to trong phòng voice')
-          .setRequired(true)
-          .setMaxLength(220)
+      .setName('voice')
+      .setDescription('🎙️ Voice & Phòng Voice: Đọc lén TTS, Soundboard, Khịa, Top Voice & Bảng chỉnh room')
+      .addSubcommand((sc) =>
+        sc
+          .setName('say')
+          .setDescription('🤫 Đọc lén một câu bất kỳ trong phòng voice (ẩn người gõ)')
+          .addStringOption((opt) =>
+            opt
+              .setName('noi_dung')
+              .setDescription('Câu bạn muốn bot đọc to trong phòng voice')
+              .setRequired(true)
+              .setMaxLength(220)
+          )
+          .addStringOption((opt) =>
+            opt
+              .setName('giong')
+              .setDescription('Chọn giọng đọc (mặc định: Nam miền Bắc chuẩn VN)')
+              .setRequired(false)
+              .addChoices(
+                { name: '👨 Nam miền Bắc chuẩn VN (mặc định)', value: 'nam_vn' },
+                { name: '👩 Nữ miền Bắc chuẩn VN', value: 'nu_vn' },
+                { name: '🤖 Chị Google kinh điển', value: 'google' },
+                { name: '🌎 Song ngữ Anh - Việt', value: 'anh_viet' }
+              )
+          )
       )
-      .addStringOption((opt) =>
-        opt
-          .setName('giong')
-          .setDescription('Chọn giọng đọc (mặc định: Nam miền Bắc chuẩn VN)')
-          .setRequired(false)
-          .addChoices(
-            { name: '👨 Nam miền Bắc chuẩn VN (mặc định)', value: 'nam_vn' },
-            { name: '👩 Nữ miền Bắc chuẩn VN', value: 'nu_vn' },
-            { name: '🤖 Chị Google kinh điển', value: 'google' },
-            { name: '🌎 Song ngữ Anh - Việt', value: 'anh_viet' }
+      .addSubcommand((sc) =>
+        sc
+          .setName('sound')
+          .setDescription('🔊 Soundboard 15 hiệu ứng meme phát tức thì vào phòng voice')
+          .addStringOption((opt) =>
+            opt
+              .setName('hieu_ung')
+              .setDescription('Chọn hiệu ứng âm thanh')
+              .setRequired(true)
+              .addChoices(...soundChoices)
+          )
+      )
+      .addSubcommand((sc) =>
+        sc
+          .setName('khia')
+          .setDescription('😏 Cà khịa ngẫu nhiên một thành viên và đọc to trong phòng voice')
+          .addUserOption((opt) =>
+            opt
+              .setName('thanh_vien')
+              .setDescription('Chọn nạn nhân cần cà khịa')
+              .setRequired(true)
+          )
+      )
+      .addSubcommand((sc) =>
+        sc.setName('top').setDescription('🏆 Xem bảng xếp hạng "Chúa tể cắm rễ" Nghiện Voice tuần này')
+      )
+      .addSubcommand((sc) =>
+        sc.setName('panel').setDescription('⚙️ Đăng hoặc làm mới bảng điều khiển 15 nút chỉnh phòng Voice')
+      ),
+
+    // 2. /game — Gom toan bo Party Mini-Games (Quay, Truth or Dare, Random Topic)
+    new SlashCommandBuilder()
+      .setName('game')
+      .setDescription('🎮 Trò chơi hội nhóm: Vòng quay nhân phẩm, Truth or Dare 18+ & Random Topic')
+      .addSubcommand((sc) =>
+        sc
+          .setName('quay')
+          .setDescription('🎡 Vòng quay may mắn (Wheel of Names) chọn ngẫu nhiên 1 người trong voice')
+          .addStringOption((opt) =>
+            opt
+              .setName('ly_do')
+              .setDescription('Lý do quay (vd: ai bao trà sữa, ai gánh team ván này)')
+              .setRequired(false)
+              .setMaxLength(120)
+          )
+      )
+      .addSubcommand((sc) =>
+        sc
+          .setName('tod')
+          .setDescription('🌶️ Truth or Dare 18+ bựa bựa (đọc to trong voice + nút chơi tiếp)')
+          .addStringOption((opt) =>
+            opt
+              .setName('che_do')
+              .setDescription('Chọn Truth, Dare hoặc Ngẫu nhiên')
+              .setRequired(false)
+              .addChoices(
+                { name: '🎲 Ngẫu nhiên (Truth hoặc Dare)', value: 'random' },
+                { name: '🌶️ TRUTH (Thật lòng 18+ bựa)', value: 'truth' },
+                { name: '🔥 DARE (Thử thách bựa)', value: 'dare' }
+              )
+          )
+          .addUserOption((opt) =>
+            opt
+              .setName('thanh_vien')
+              .setDescription('Chọn người chơi (bỏ trống = bot chọn ngẫu nhiên trong phòng voice)')
+              .setRequired(false)
+          )
+      )
+      .addSubcommand((sc) =>
+        sc
+          .setName('topic')
+          .setDescription('🗣️ Random Topic (18–24 tuổi): Chủ đề + Vote 2 phe + Ghế Nóng 60s')
+          .addStringOption((opt) =>
+            opt
+              .setName('the_loai')
+              .setDescription('Chọn thể loại chủ đề (mặc định: Ngẫu nhiên cả 18+ và thường)')
+              .setRequired(false)
+              .addChoices(
+                { name: '🎲 Ngẫu nhiên (Cả 18+ & thường)', value: 'random' },
+                { name: '💬 Đời sống & Gen Z (18–24)', value: 'life' },
+                { name: '💘 Tình yêu, Crush & Red Flag', value: 'love' },
+                { name: '🌶️ 18+ Táo bạo & Thẳng thắn', value: 'nsfw18' },
+                { name: '🌙 Deep Talk đêm khuya', value: 'deep' },
+                { name: '🔥 Tranh luận 2 phe (có Vote trực tiếp)', value: 'debate' }
+              )
+          )
+          .addBooleanOption((opt) =>
+            opt
+              .setName('doc_voice')
+              .setDescription('Đọc to chủ đề vào phòng voice? (mặc định: Có)')
+              .setRequired(false)
           )
       ),
 
-    new SlashCommandBuilder()
-      .setName('quay')
-      .setDescription('Vòng quay may mắn (Wheel of Names) chọn ngẫu nhiên 1 người trong phòng voice')
-      .addStringOption((opt) =>
-        opt
-          .setName('ly_do')
-          .setDescription('Lý do quay (vd: ai bao trà sữa, ai gánh team ván này)')
-          .setRequired(false)
-          .setMaxLength(120)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('khia')
-      .setDescription('Cà khịa ngẫu nhiên một thành viên và đọc to trong phòng voice')
-      .addUserOption((opt) =>
-        opt
-          .setName('thanh_vien')
-          .setDescription('Chọn nạn nhân cần cà khịa')
-          .setRequired(true)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('sound')
-      .setDescription('Soundboard hiệu ứng meme phát tức thì vào phòng voice')
-      .addStringOption((opt) =>
-        opt
-          .setName('hieu_ung')
-          .setDescription('Chọn hiệu ứng âm thanh')
-          .setRequired(true)
-          .addChoices(...soundChoices)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('topvoice')
-      .setDescription('Xem bảng xếp hạng "Chúa tể cắm rễ" Nghiện Voice tuần này'),
-
-    new SlashCommandBuilder()
-      .setName('tod')
-      .setDescription('Truth or Dare 18+ bựa bựa (đọc to trong phòng voice + nút chơi tiếp)')
-      .addStringOption((opt) =>
-        opt
-          .setName('che_do')
-          .setDescription('Chọn Truth, Dare hoặc Ngẫu nhiên')
-          .setRequired(false)
-          .addChoices(
-            { name: '🎲 Ngẫu nhiên (Truth hoặc Dare)', value: 'random' },
-            { name: '🌶️ TRUTH (Thật lòng 18+ bựa)', value: 'truth' },
-            { name: '🔥 DARE (Thử thách bựa)', value: 'dare' }
-          )
-      )
-      .addUserOption((opt) =>
-        opt
-          .setName('thanh_vien')
-          .setDescription('Chọn người chơi (bỏ trống = bot chọn ngẫu nhiên trong phòng voice)')
-          .setRequired(false)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('topic')
-      .setDescription('Random Topic (18–24 tuổi): Chủ đề nói chuyện + Vote 2 phe + Ghế Nóng 60s')
-      .addStringOption((opt) =>
-        opt
-          .setName('the_loai')
-          .setDescription('Chọn thể loại chủ đề (mặc định: Ngẫu nhiên cả 18+ và thường)')
-          .setRequired(false)
-          .addChoices(
-            { name: '🎲 Ngẫu nhiên (Cả 18+ & thường)', value: 'random' },
-            { name: '💬 Đời sống & Gen Z (18–24)', value: 'life' },
-            { name: '💘 Tình yêu, Crush & Red Flag', value: 'love' },
-            { name: '🌶️ 18+ Táo bạo & Thẳng thắn', value: 'nsfw18' },
-            { name: '🌙 Deep Talk đêm khuya', value: 'deep' },
-            { name: '🔥 Tranh luận 2 phe (có Vote trực tiếp)', value: 'debate' }
-          )
-      )
-      .addBooleanOption((opt) =>
-        opt
-          .setName('doc_voice')
-          .setDescription('Đọc to chủ đề vào phòng voice? (mặc định: Có)')
-          .setRequired(false)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('roompanel')
-      .setDescription('Đăng hoặc làm mới bảng điều khiển 15 nút chỉnh phòng Voice'),
-
+    // 3–4. /danhbac + /chinhxu (Mod)
     ...casino.buildCasinoCommands(),
+    // 5. /gta (HOOTI CITY — GTA 6 Mode)
+    ...gtaCity.buildGtaCommands(),
+    // 6. /checkxoa
     ...messageAudit.buildAuditCommands()
   ].map((cmd) => cmd.toJSON());
 }
@@ -808,6 +827,11 @@ async function handleInteraction(interaction, ctx) {
     return;
   }
 
+  if (gtaCity.isGtaInteraction(interaction)) {
+    await gtaCity.handleInteraction(interaction, ctx);
+    return;
+  }
+
   if (typeof interaction.isButton === 'function' && interaction.isButton()) {
     try {
       await handleButton(interaction, ctx);
@@ -820,7 +844,12 @@ async function handleInteraction(interaction, ctx) {
   if (!interaction.isChatInputCommand()) return;
 
   const { config, voiceSpeak, voiceSessions } = ctx;
-  const cmd = interaction.commandName;
+  const rawCmd = interaction.commandName;
+  let cmd = rawCmd;
+  if (rawCmd === 'voice' || rawCmd === 'game') {
+    const sub = interaction.options.getSubcommand();
+    cmd = sub === 'top' ? 'topvoice' : sub === 'panel' ? 'roompanel' : sub;
+  }
 
   try {
     // 1. /say
@@ -1181,14 +1210,20 @@ async function handleInteraction(interaction, ctx) {
       return;
     }
 
-    // 9–15. He thong Song Bac & Kinh Te Hooti Xu (/vi, /kiemtien, /bank, /cuop, /chuyenxu, /topgiau, /choi)
-    if (casino.isCasinoCommand(cmd)) {
+    // 9. /danhbac + /chinhxu (Song Bac & Kinh te Hooti Xu)
+    if (casino.isCasinoCommand(rawCmd)) {
       await casino.handleSlashCommand(interaction, ctx);
       return;
     }
 
-    // 16. /checkxoa (Tra cuu tin nhan, file text, anh, video vua bi xoa)
-    if (cmd === 'checkxoa') {
+    // 10. /gta (HOOTI CITY — GTA 6 Mode)
+    if (rawCmd === 'gta') {
+      await gtaCity.handleGtaSlash(interaction, ctx);
+      return;
+    }
+
+    // 11. /checkxoa (Tra cuu tin nhan, file text, anh, video vua bi xoa)
+    if (rawCmd === 'checkxoa') {
       await messageAudit.handleCheckXoa(interaction);
       return;
     }

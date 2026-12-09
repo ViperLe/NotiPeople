@@ -12,6 +12,7 @@ const wheelWeb = require('./wheelWeb');
 const roomPanel = require('./roomPanel');
 const casinoStore = require('./casinoStore');
 const casino = require('./casino');
+const gtaCity = require('./gtaCity');
 const messageAudit = require('./messageAudit');
 const dealWatcher = require('./dealWatcher');
 
@@ -295,7 +296,7 @@ async function onReady() {
           : 'BAT nhung thieu thu vien -> tat'
         : 'TAT')
   );
-  console.log(' Lenh Slash: /say, /quay, /khia, /sound, /topvoice, /tod, /topic, /roompanel, /checkxoa + Song Bac (/choi, /vi, /kiemtien, /bank, /cuop, /chuyenxu, /topgiau)');
+  console.log(' Lenh Slash (6 lenh tong sieu gon): /danhbac, /gta, /voice, /game, /checkxoa, /chinhxu');
   console.log(' Theo doi xoa tin nhan & media: ' + (hasMessageContentIntent ? 'BAT DAY DU (Message Content Intent ON)' : 'CHE DO CO BAN (Bat Message Content Intent trong Developer Portal de doc full text/file)'));
   console.log('-------------------------------------------------');
   console.log(' San sang. Vao/ra kenh voice de xem ket qua.');
@@ -308,6 +309,7 @@ async function onReady() {
   await commands.registerCommands(client);
   await roomPanel.ensurePanelInChannel(client);
   await casino.ensureLobbyInChannel(client);
+  await gtaCity.ensureGtaLobby(client);
 
   setInterval(() => {
     checkVoiceMarathon().catch((err) => {

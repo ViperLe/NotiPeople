@@ -30,6 +30,7 @@ const {
   MessageFlags
 } = require('discord.js');
 const store = require('./casinoStore');
+const gtaCity = require('./gtaCity');
 const { spokenNameOf } = require('./voiceLogic');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
@@ -198,77 +199,82 @@ function maybeVoiceHype(guild, text, ctx) {
 function buildCasinoCommands() {
   return [
     new SlashCommandBuilder()
-      .setName('vi')
-      .setDescription('Xem Ví tiền mặt (Cash), Ngân hàng (Bank), Hạng Đại Gia & Kho VIP')
-      .addUserOption((opt) =>
-        opt.setName('thanh_vien').setDescription('Xem ví của người khác (để trống = ví của bạn)').setRequired(false)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('kiemtien')
-      .setDescription('Cày Hooti Xu mỗi ngày: Daily, Work, Crime, Hustle, Mở Hộp VIP & Cứu trợ')
-      .addStringOption((opt) =>
-        opt
-          .setName('hanh_dong')
-          .setDescription('Chọn cách kiếm Hooti Xu')
-          .setRequired(true)
-          .addChoices(
-            { name: '🎁 Điểm danh Daily (Nhận xu + Streak)', value: 'daily' },
-            { name: '💼 Làm việc Work (An toàn 100%)', value: 'work' },
-            { name: '🕵️ Phi vụ đen Crime (Liều ăn nhiều)', value: 'crime' },
-            { name: '📈 Kèo may rủi Hustle (Thắng lớn / Lỗ nhẹ)', value: 'hustle' },
-            { name: '📦 Mở Hộp Bí Ẩn Pandora (10,000 xu — Săn đồ VIP)', value: 'hop' },
-            { name: '🆘 Cứu trợ phá sản (Khi tổng tài sản < 1,000 xu)', value: 'cuutro' }
-          )
-      ),
-
-    new SlashCommandBuilder()
-      .setName('bank')
-      .setDescription('Gửi/Rút Ngân hàng chống cướp & xem/nhận lãi suất tiết kiệm biến động')
-      .addStringOption((opt) =>
-        opt
-          .setName('hanh_dong')
-          .setDescription('Chọn thao tác Ngân hàng')
-          .setRequired(true)
-          .addChoices(
-            { name: '🏦 Gửi vào Ngân hàng (Sinh lãi + Chống cướp)', value: 'gui' },
-            { name: '💸 Rút ra Ví tiền mặt (Để đặt cược)', value: 'rut' },
-            { name: '📈 Xem lãi suất & Nhận lãi tiết kiệm', value: 'lai' }
+      .setName('danhbac')
+      .setDescription('🎰 Sòng Bạc & Kinh Tế Hooti Xu: 11 trò chơi, Ví, Kiếm tiền, Bank lãi suất, Cướp, Top!')
+      .addSubcommand((sc) =>
+        sc
+          .setName('vi')
+          .setDescription('💼 Xem Ví tiền mặt (Cash), Ngân hàng (Bank), Lãi tiết kiệm & Kho VIP')
+          .addUserOption((opt) =>
+            opt.setName('thanh_vien').setDescription('Xem ví của người khác (bỏ trống = ví của bạn)').setRequired(false)
           )
       )
-      .addStringOption((opt) =>
-        opt
-          .setName('so_tien')
-          .setDescription('Số tiền gửi/rút (VD: 5000, 10k, 50%, all — bỏ trống nếu xem lãi)')
-          .setRequired(false)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('cuop')
-      .setDescription('Cướp tiền mặt trong ví người khác (tiền trong Bank được bảo vệ 100%)')
-      .addUserOption((opt) =>
-        opt.setName('muc_tieu').setDescription('Người bạn muốn nhắm tới').setRequired(true)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('chuyenxu')
-      .setDescription('Chuyển Hooti Xu từ ví của bạn cho anh em khác')
-      .addUserOption((opt) =>
-        opt.setName('nguoi_nhan').setDescription('Người nhận xu').setRequired(true)
+      .addSubcommand((sc) =>
+        sc
+          .setName('kiemtien')
+          .setDescription('💵 Cày Hooti Xu: Daily, Work, Crime, Hustle, Mở Hộp Pandora & Cứu trợ')
+          .addStringOption((opt) =>
+            opt
+              .setName('hanh_dong')
+              .setDescription('Chọn cách kiếm Hooti Xu')
+              .setRequired(true)
+              .addChoices(
+                { name: '🎁 Điểm danh Daily (Nhận xu + Streak)', value: 'daily' },
+                { name: '💼 Làm việc Work (An toàn 100%)', value: 'work' },
+                { name: '🕵️ Phi vụ đen Crime (Liều ăn nhiều)', value: 'crime' },
+                { name: '📈 Kèo may rủi Hustle (Thắng lớn / Lỗ nhẹ)', value: 'hustle' },
+                { name: '📦 Mở Hộp Bí Ẩn Pandora (10,000 xu — Săn đồ VIP)', value: 'hop' },
+                { name: '🆘 Cứu trợ phá sản (Khi tổng tài sản < 1,000 xu)', value: 'cuutro' }
+              )
+          )
       )
-      .addStringOption((opt) =>
-        opt.setName('so_tien').setDescription('Số tiền chuyển (VD: 5000, 20k, all)').setRequired(true)
-      ),
-
-    new SlashCommandBuilder()
-      .setName('topgiau')
-      .setDescription('Bảng Xếp Hạng Đại Gia Hooti Fruitti & Hũ Jackpot hiện tại'),
-
-    buildModMoneyCommand(),
-
-    new SlashCommandBuilder()
-      .setName('choi')
-      .setDescription('Chơi 11 trò chơi Sòng Bạc Hooti Xu cực cuốn!')
+      .addSubcommand((sc) =>
+        sc
+          .setName('bank')
+          .setDescription('🏦 Gửi/Rút Ngân hàng chống cướp & xem/nhận lãi suất tiết kiệm biến động')
+          .addStringOption((opt) =>
+            opt
+              .setName('hanh_dong')
+              .setDescription('Chọn thao tác Ngân hàng')
+              .setRequired(true)
+              .addChoices(
+                { name: '🏦 Gửi vào Ngân hàng (Sinh lãi + Chống cướp)', value: 'gui' },
+                { name: '💸 Rút ra Ví tiền mặt (Để đặt cược)', value: 'rut' },
+                { name: '📈 Xem lãi suất & Nhận lãi tiết kiệm', value: 'lai' }
+              )
+          )
+          .addStringOption((opt) =>
+            opt
+              .setName('so_tien')
+              .setDescription('Số tiền gửi/rút (VD: 5000, 10k, 50%, all — bỏ trống nếu xem lãi)')
+              .setRequired(false)
+          )
+      )
+      .addSubcommand((sc) =>
+        sc
+          .setName('cuop')
+          .setDescription('🥷 Cướp tiền mặt ví người khác (tích hợp đồ Chợ Đen & Chó giữ nhà GTA!)')
+          .addUserOption((opt) =>
+            opt.setName('muc_tieu').setDescription('Người bạn muốn nhắm tới').setRequired(true)
+          )
+      )
+      .addSubcommand((sc) =>
+        sc
+          .setName('chuyenxu')
+          .setDescription('💸 Chuyển Hooti Xu từ ví của bạn cho anh em khác')
+          .addUserOption((opt) =>
+            opt.setName('nguoi_nhan').setDescription('Người nhận xu').setRequired(true)
+          )
+          .addStringOption((opt) =>
+            opt.setName('so_tien').setDescription('Số tiền chuyển (VD: 5000, 20k, all)').setRequired(true)
+          )
+      )
+      .addSubcommand((sc) =>
+        sc.setName('topgiau').setDescription('🏆 Bảng Xếp Hạng Đại Gia Hooti Fruitti & Hũ Jackpot hiện tại')
+      )
+      .addSubcommand((sc) =>
+        sc.setName('sanh').setDescription('🎰 Đăng lại bảng Sảnh Sòng Bạc 15 nút chơi nhanh')
+      )
       .addSubcommand((sc) =>
         sc
           .setName('taixiu')
@@ -412,10 +418,9 @@ function buildCasinoCommands() {
           .setDescription('⚔️ Thách đấu 1v1 cược Hooti Xu với thành viên khác (Đổ 2 xúc xắc)')
           .addUserOption((o) => o.setName('doi_thu').setDescription('Người bạn muốn thách đấu').setRequired(true))
           .addStringOption((o) => o.setName('cuoc').setDescription('Số xu mỗi bên bỏ ra (VD: 5000, 20k)').setRequired(true))
-      )
-      .addSubcommand((sc) =>
-        sc.setName('sanh').setDescription('🎰 Đăng lại bảng Sảnh Sòng Bạc 15 nút chơi nhanh')
-      )
+      ),
+
+    buildModMoneyCommand()
   ];
 }
 
@@ -434,9 +439,10 @@ function buildLobbyPayload(guildId) {
         '🔥 **Hũ Jackpot Chung toàn server:** **`' +
         store.formatMoney(jackpot) +
         '`** *(tích lũy liên tục từ Nổ Hũ & Vé Số)*\n\n' +
-        '**💵 Kinh tế & Cày Xu (xem thêm tại <#1579802989101715458>)**\n' +
-        '`/vi` • `/kiemtien` *(Daily / Work / Crime / Hustle / Mở Hộp VIP / Cứu trợ)* • `/bank` • `/cuop` • `/chuyenxu` • `/topgiau` • 🛡️ Mod: `/chinhxu`\n\n' +
-        '**🎮 11 Trò Chơi Nâng Cấp (Bấm nút bên dưới hoặc gõ `/choi`)**\n' +
+        '**💵 Kinh tế & Cày Xu — Gom gọn trong 1 lệnh `/danhbac`**\n' +
+        '`/danhbac vi` • `/danhbac kiemtien` • `/danhbac bank` *(gửi/rút + lãi suất biến động)* • `/danhbac cuop` • `/danhbac chuyenxu` • `/danhbac topgiau`\n' +
+        '🌆 **Tiêu xu kiểu GTA 6 tại <#1580176833972936834>:** `/gta shop` • `/gta tuido` • `/gta duaxe` • `/gta heist` • 🛡️ Mod: `/chinhxu`\n\n' +
+        '**🎮 11 Trò Chơi Nâng Cấp (Bấm nút bên dưới hoặc gõ `/danhbac <tên_trò>`)**\n' +
         '🎲 **Tài Xỉu** (`x2 / Bão x15`) • 🦀 **Bầu Cua** (`x2–x4`) • 🃏 **Xì Dách 21** (`Rút/Dằn/Gấp đôi`)\n' +
         '💣 **Dò Mìn 3×3** (`Cash Out`) • 🎴 **Baccarat** (`Cái/Con/Hòa x8`) • 🎰 **Nổ Hũ Jackpot**\n' +
         '🪙 **Coinflip** • 🎡 **Roulette** (`Số 0 x14`) • 🔫 **Cò Quay Nga** (`x5`) • 🎟️ **Vé Số** (`x50`) • ⚔️ **Solo 1v1**'
@@ -510,6 +516,11 @@ async function ensureLobbyInChannel(client, channelId = store.CASINO_LOBBY_CHANN
 function buildWalletEmbed(guild, targetUser, isSelf) {
   const p = store.getProfile(guild.id, targetUser.id, targetUser.username);
   store.accrueUserInterest(guild.id, p);
+  const gInfo = gtaCity.getGta(p);
+  const gVeh = gtaCity.getActiveVehicle(p);
+  const gLine =
+    (gInfo.activeTitle ? '\n🏷️ **Danh hiệu GTA:** **' + gInfo.activeTitle + '**' : '') +
+    (gVeh ? '\n🚘 **Xe đang lái:** `' + gVeh.name + '` *(⚡' + gVeh.speed + ')*' : '');
   const market = store.getBankMarket(guild.id);
   const estDaily = Math.floor(store.estimateDailyInterest(p.bank, market.ratePct));
   const pendingWhole = Math.floor(p.pendingInterest || 0);
@@ -566,7 +577,8 @@ function buildWalletEmbed(guild, targetUser, isSelf) {
         (p.gamesPlayed || 0) +
         '`\n' +
         '🎁 **Bộ sưu tập VIP:** ' +
-        vipText
+        vipText +
+        gLine
     )
     .setFooter({ text: 'Hũ Jackpot Server: ' + store.formatMoney(store.getJackpot(guild.id)) + ' • Lãi suất biến động mỗi 2 giờ' });
 
@@ -2394,7 +2406,7 @@ async function handleModMoney(interaction) {
   return interaction.reply({ embeds: [embed], allowedMentions: { users: [target.id] } });
 }
 
-const CASINO_CMD_NAMES = new Set(['vi', 'kiemtien', 'bank', 'cuop', 'chuyenxu', 'topgiau', 'choi', 'chinhxu']);
+const CASINO_CMD_NAMES = new Set(['danhbac', 'chinhxu']);
 
 function isCasinoCommand(cmdName) {
   return CASINO_CMD_NAMES.has(cmdName);
@@ -2410,12 +2422,15 @@ async function handleSlashCommand(interaction, ctx) {
     return interaction.reply({ content: '❌ Lệnh Sòng Bạc chỉ dùng được trong server!', flags: EPHEMERAL_FLAG });
   }
 
-  const cmd = interaction.commandName;
+  const rawCmd = interaction.commandName;
   const user = interaction.user;
 
-  if (cmd === 'chinhxu') {
+  if (rawCmd === 'chinhxu') {
     return handleModMoney(interaction);
   }
+
+  // Tat ca cac lenh /danhbac <subcommand>
+  const cmd = interaction.options.getSubcommand();
 
   if (cmd === 'vi') {
     const target = interaction.options.getUser('thanh_vien') || user;
@@ -2507,6 +2522,14 @@ async function handleSlashCommand(interaction, ctx) {
     const thief = store.getProfile(guild.id, user.id, user.username);
     const victim = store.getProfile(guild.id, target.id, target.username);
 
+    const jail = gtaCity.isJailed(thief);
+    if (jail.jailed) {
+      return interaction.reply({
+        content: '🚨 Bạn đang ngồi tù tới <t:' + jail.releaseAtSec + ':R>, dùng `/gta vuotnguc` để ra tù trước khi đi móc túi nhé!',
+        flags: EPHEMERAL_FLAG
+      });
+    }
+
     const cd = checkCooldown(thief.lastRob, COOLDOWNS.rob);
     if (cd.blocked) {
       return interaction.reply({
@@ -2524,11 +2547,101 @@ async function handleSlashCommand(interaction, ctx) {
       });
     }
 
-    thief.lastRob = Date.now();
-    const success = Math.random() < 0.45;
+    const tg = gtaCity.getGta(thief);
+    const vg = gtaCity.getGta(victim);
+    const now = Date.now();
+    thief.lastRob = now;
+
+    // 1. Kiem tra phong thu GTA cua nan nhan: Ve Si -> Cho Becgie -> Khoa chong trom
+    if (vg.guardUntil > now) {
+      store.markDirty();
+      return interaction.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0x3498db)
+            .setTitle('🛡️ BỊ VỆ SĨ RIÊNG ĐÁ VĂNG!')
+            .setDescription(
+              '<@' +
+                user.id +
+                '> vừa mon men lại gần <@' +
+                target.id +
+                '> thì bị **🛡️ Vệ Sĩ Riêng** đá bay 5 mét — không lấy được 1 xu nào!'
+            )
+        ]
+      });
+    }
+
+    if (vg.dogUntil > now) {
+      const biteFine = Math.min(thief.cash, 2500);
+      thief.cash -= biteFine;
+      victim.cash += biteFine;
+      store.markDirty();
+      store.postBalanceLog(interaction.client, guild, user, -biteFine, 0, '🐕 Bị chó Becgie nhà ' + target.username + ' cắn!', thief);
+      store.postBalanceLog(interaction.client, guild, target, biteFine, 0, '🐕 Chó Becgie cắn tên trộm ' + user.username, victim);
+      const thiefSpoken = spokenNameOf(interaction.member || { user }, null, ctx && ctx.config);
+      maybeVoiceHype(guild, 'Ối dồi ôi anh em ơi, ' + thiefSpoken + ' đi ăn trộm bị chó Becgie cắn rách quần kìa!', ctx);
+      return interaction.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0xed4245)
+            .setTitle('🐕 GÂU GÂU! BỊ CHÓ BECGIE CẮN RÁCH QUẦN!')
+            .setDescription(
+              '<@' +
+                user.id +
+                '> lẻn vào nhà <@' +
+                target.id +
+                '> thì bị **🐕 Chó Becgie Giữ Nhà** rượt cắn sấp mặt, đền tiền tiêm phòng **`' +
+                store.formatMoney(biteFine) +
+                '`**!'
+            )
+        ]
+      });
+    }
+
+    if ((vg.items.lock || 0) > 0) {
+      vg.items.lock -= 1;
+      store.markDirty();
+      return interaction.reply({
+        embeds: [
+          new EmbedBuilder()
+            .setColor(0xf1c40f)
+            .setTitle('🔒 BỊ KHÓA CHỐNG TRỘM CHẶN ĐỨNG!')
+            .setDescription(
+              '<@' +
+                user.id +
+                '> định móc túi <@' +
+                target.id +
+                '> nhưng đụng ngay **🔒 Khóa Chống Trộm** kêu inh ỏi — phải bỏ chạy tay trắng! *(Khóa đã tiêu hao 1 chiếc)*'
+            )
+        ]
+      });
+    }
+
+    // 2. Tinh ty le thanh cong co cong do Cho Den & Sieu xe tau thoat!
+    let chance = 0.45;
+    let extraPct = 0;
+    const usedNotes = [];
+    if ((tg.items.lockpick || 0) > 0) {
+      tg.items.lockpick -= 1;
+      chance += 0.25;
+      extraPct += 0.1;
+      usedNotes.push('🔓 Dùng **Bộ Bẻ Khóa** (`+25%`)');
+    } else if ((tg.items.mask || 0) > 0) {
+      tg.items.mask -= 1;
+      chance += 0.15;
+      usedNotes.push('🎭 Dùng **Mặt Nạ Trùm Đầu** (`+15%`)');
+    }
+    const veh = gtaCity.getActiveVehicle(thief);
+    if (veh) {
+      const vBonus = Math.min(0.15, veh.escapeBonus * 0.4);
+      chance += vBonus;
+      usedNotes.push(veh.name + ' (`+' + Math.round(vBonus * 100) + '%`)');
+    }
+
+    const success = Math.random() < Math.min(0.85, chance);
     if (success) {
-      const pct = randInt(15, 35) / 100;
-      const stolen = Math.max(500, Math.floor(victim.cash * pct));
+      const pct = randInt(15, 35) / 100 + extraPct;
+      const stolen = Math.max(500, Math.min(victim.cash, Math.floor(victim.cash * pct)));
       victim.cash -= stolen;
       thief.cash += stolen;
       store.markDirty();
@@ -2547,13 +2660,35 @@ async function handleSlashCommand(interaction, ctx) {
                 target.id +
                 '> và cuỗm sạch **`' +
                 store.formatMoney(stolen) +
-                '`**!\n*(Nhắc nhẹ <@' +
+                '`**!' +
+                (usedNotes.length ? '\n' + usedNotes.join(' • ') : '') +
+                '\n*(Nhắc nhẹ <@' +
                 target.id +
-                '>: dùng `/bank gui all` để bảo vệ tiền mặt nhé!)*'
+                '>: gửi Bank bằng `/danhbac bank` hoặc mua 🐕 Chó Becgie tại `/gta shop` nhé!)*'
             )
         ]
       });
     } else {
+      // Kiem tra Bom khoi tau thoat
+      if ((tg.items.smoke || 0) > 0) {
+        tg.items.smoke -= 1;
+        store.markDirty();
+        return interaction.reply({
+          embeds: [
+            new EmbedBuilder()
+              .setColor(0x95a5a6)
+              .setTitle('💣 NÉM BOM KHÓI TẨU THOÁT!')
+              .setDescription(
+                '<@' +
+                  user.id +
+                  '> móc túi <@' +
+                  target.id +
+                  '> bị phát hiện nhưng kịp quăng **💣 Bom Khói** chuồn mất dạng — **không mất xu tiền đền nào!**'
+              )
+          ]
+        });
+      }
+
       const fine = Math.min(Math.max(500, Math.floor(thief.cash * 0.25)), 5000);
       const actualFine = Math.min(thief.cash, fine);
       thief.cash -= actualFine;
@@ -2611,44 +2746,42 @@ async function handleSlashCommand(interaction, ctx) {
     });
   }
 
-  if (cmd === 'choi') {
-    const sub = interaction.options.getSubcommand();
-    if (sub === 'sanh') {
-      return interaction.reply(buildLobbyPayload(guild.id));
-    }
-    if (sub === 'taixiu') {
-      return playTaiXiu(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('cua', true), ctx);
-    }
-    if (sub === 'baucua') {
-      return playBauCua(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('linh_vat', true), ctx);
-    }
-    if (sub === 'xidach') {
-      return startXiDach(interaction, interaction.options.getString('cuoc', true));
-    }
-    if (sub === 'domin') {
-      return startMines(interaction, interaction.options.getString('cuoc', true), interaction.options.getInteger('so_bom'));
-    }
-    if (sub === 'baccarat') {
-      return playBaccarat(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('cua', true));
-    }
-    if (sub === 'nohu') {
-      return playSlot(interaction, interaction.options.getString('cuoc', true), ctx);
-    }
-    if (sub === 'coinflip') {
-      return playCoinflip(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('mat', true));
-    }
-    if (sub === 'roulette') {
-      return playRoulette(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('cua', true));
-    }
-    if (sub === 'coquay') {
-      return startRussian(interaction, interaction.options.getString('cuoc', true));
-    }
-    if (sub === 'veso') {
-      return playVeSo(interaction, interaction.options.getString('cuoc', true), interaction.options.getInteger('so'), ctx);
-    }
-    if (sub === 'solo') {
-      return startSolo(interaction, interaction.options.getUser('doi_thu', true), interaction.options.getString('cuoc', true));
-    }
+  // 11 tro choi + sanh nam truc tiep trong /danhbac <subcommand>
+  if (cmd === 'sanh') {
+    return interaction.reply(buildLobbyPayload(guild.id));
+  }
+  if (cmd === 'taixiu') {
+    return playTaiXiu(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('cua', true), ctx);
+  }
+  if (cmd === 'baucua') {
+    return playBauCua(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('linh_vat', true), ctx);
+  }
+  if (cmd === 'xidach') {
+    return startXiDach(interaction, interaction.options.getString('cuoc', true));
+  }
+  if (cmd === 'domin') {
+    return startMines(interaction, interaction.options.getString('cuoc', true), interaction.options.getInteger('so_bom'));
+  }
+  if (cmd === 'baccarat') {
+    return playBaccarat(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('cua', true));
+  }
+  if (cmd === 'nohu') {
+    return playSlot(interaction, interaction.options.getString('cuoc', true), ctx);
+  }
+  if (cmd === 'coinflip') {
+    return playCoinflip(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('mat', true));
+  }
+  if (cmd === 'roulette') {
+    return playRoulette(interaction, interaction.options.getString('cuoc', true), interaction.options.getString('cua', true));
+  }
+  if (cmd === 'coquay') {
+    return startRussian(interaction, interaction.options.getString('cuoc', true));
+  }
+  if (cmd === 'veso') {
+    return playVeSo(interaction, interaction.options.getString('cuoc', true), interaction.options.getInteger('so'), ctx);
+  }
+  if (cmd === 'solo') {
+    return startSolo(interaction, interaction.options.getUser('doi_thu', true), interaction.options.getString('cuoc', true));
   }
 }
 
