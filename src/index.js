@@ -15,6 +15,7 @@ const casino = require('./casino');
 const gtaCity = require('./gtaCity');
 const messageAudit = require('./messageAudit');
 const dealWatcher = require('./dealWatcher');
+const studyCareerBot = require('./studyCareerBot');
 
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
@@ -546,6 +547,11 @@ async function handleVoiceStateUpdate(oldState, newState) {
   dealWatcher.startDealWatcher().catch((err) => {
     console.error('[dealBot] Loi khoi dong:', err && err.message ? err.message : err);
   });
+
+  // Khoi dong song song bot rieng "Hooti Study & Career" (neu co bien moi truong STUDY_BOT_TOKEN)
+  studyCareerBot.startStudyCareerBot().catch((err) => {
+    console.error('[studyBot] Loi khoi dong:', err && err.message ? err.message : err);
+  });
 })();
 
 if (process.env.PORT) {
@@ -559,6 +565,7 @@ if (process.env.PORT) {
           status: 'ok',
           bot: client && client.user ? client.user.tag : 'starting',
           dealBot: dealWatcher.getDealBotStatus(),
+          studyBot: studyCareerBot.getStudyBotStatus(),
           uptimeSeconds: Math.floor(process.uptime())
         })
       );
