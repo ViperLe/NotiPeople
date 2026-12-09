@@ -13,6 +13,7 @@ const roomPanel = require('./roomPanel');
 const casinoStore = require('./casinoStore');
 const casino = require('./casino');
 const messageAudit = require('./messageAudit');
+const dealWatcher = require('./dealWatcher');
 
 const HYPE_MEMBER_THRESHOLD = 5;
 const MARATHON_HOURS_STEP = 2;
@@ -538,6 +539,11 @@ async function handleVoiceStateUpdate(oldState, newState) {
     }
     die('Khong dang nhap duoc bot: ' + msg);
   });
+
+  // Khoi dong song song bot rieng "Deal soc moi ngay" (neu co bien moi truong DEAL_BOT_TOKEN)
+  dealWatcher.startDealWatcher().catch((err) => {
+    console.error('[dealBot] Loi khoi dong:', err && err.message ? err.message : err);
+  });
 })();
 
 if (process.env.PORT) {
@@ -549,7 +555,8 @@ if (process.env.PORT) {
       res.end(
         JSON.stringify({
           status: 'ok',
-          bot: client.user ? client.user.tag : 'starting',
+          bot: client && client.user ? client.user.tag : 'starting',
+          dealBot: dealWatcher.getDealBotStatus(),
           uptimeSeconds: Math.floor(process.uptime())
         })
       );
