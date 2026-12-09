@@ -2,20 +2,60 @@
 
 const { render, short } = require('./messages');
 
+// Cum dong tu bua duyen 18+ cho /voice khia & fallback (khong con may cum cringe cu)
 const FUNNY_ACTIONS = [
-  'bốc cứt',
-  'húp nước cống',
-  'ngửi tất thối',
-  'cạp đất',
-  'chui ống cống',
-  'liếm gầm giày',
-  'uống nước rửa bát',
-  'gặm dép lào',
-  'hít mùi nách',
-  'bới thùng rác'
+  'bật tab ẩn danh',
+  'đi tăng ba',
+  'nhắn tin người yêu cũ',
+  'thả thính trượt',
+  'trốn người yêu đánh lẻ',
+  'đi mát xa thư giãn',
+  'đi ăn vụng',
+  'chạy về nộp thuế',
+  'nạp cồn',
+  'dọn hiện trường'
 ];
 
-// Anh xa username Discord (chu thuong) -> ten doc ro bang giong noi
+// Bo 12 cau VAO VOICE bua duyen 18+ (doc tinh bo cuc hai)
+const JOIN_PHRASES = [
+  '{name} mới tắt tab ẩn danh rồi mò vào phòng',
+  '{name} vừa kéo quần lên xong mới bật mic',
+  '{name} mới rửa tay xong rồi vào kênh',
+  '{name} vừa trốn người yêu đi đánh lẻ với anh em',
+  '{name} vừa giấu điện thoại người yêu xong mới dám lên sóng',
+  '{name} mới thả thính trượt nên quay về với anh em',
+  '{name} vừa đi mát xa thư giãn về rồi ghé phòng',
+  '{name} mới đi tăng ba về rồi chui vào voice',
+  '{name} vừa dọn hiện trường xong mới ló mặt vào',
+  '{name} vừa đi ăn vụng về rồi mò lên hóng biến',
+  '{name} vừa nạp đủ cồn rồi đổ bộ vào phòng',
+  '{name} mới bỏ dở chuyện đại sự để vào góp vui'
+];
+
+// Bo 12 cau OUT VOICE bua duyen 18+
+const LEAVE_PHRASES = [
+  '{name} vừa sủi đi bật tab ẩn danh rồi',
+  '{name} vừa rời phòng đi giải quyết nhu cầu cá nhân',
+  '{name} mới chuồn đi hẹn hò kèo đêm rồi anh em ơi',
+  '{name} vừa lủi đi vệ sinh cầm theo điện thoại rồi',
+  '{name} mới cúp đuôi chạy về nộp thuế rồi',
+  '{name} vừa chuồn đi nhắn tin với người yêu cũ rồi',
+  '{name} mới bị nóc nhà gọi về gấp rồi',
+  '{name} vừa tắt mic đi đắp chăn nằm một mình rồi',
+  '{name} mới bay màu sang kèo thơm hơn rồi',
+  '{name} vừa sủi nhanh như cách người yêu cũ quay lưng',
+  '{name} mới rút lui đi nạp lại thể lực rồi',
+  '{name} vừa tắt máy đi ngủ chay một mình rồi'
+];
+
+// Bo 3 cau CHUYEN PHONG
+const MOVE_PHRASES = [
+  '{name} vừa đánh lẻ sang phòng này hóng biến',
+  '{name} mới dạt sang phòng bên đây tìm kèo thơm hơn',
+  '{name} vừa chạy sang đây tránh mặt ai đó'
+];
+
+// Anh xa username Discord (chu thuong) -> ten doc ro bang giong noi (giu nguyen 100%)
 const CUSTOM_VOICE_NAMES = {
   qn_19: 'Quỳnh Như',
   tank2072: 'Bùi Lê Tuấn Anh',
@@ -32,59 +72,59 @@ const CUSTOM_VOICE_NAMES = {
   alextran5999: 'Alex'
 };
 
-// Loi chao VIP phong cach vui ve "Hi anh em..." cho tung thanh vien
+// Loi chao VIP gon gang, khong cringe (dong bo tong bua duyen)
 const CUSTOM_VIP_GREETINGS = {
   qn_19: [
-    'Hí anh em, công chúa {name} đã giá lâm, cả phòng đứng dậy chào ngay!',
-    'Hí anh em, {name} vừa bước vào kênh, thơm lừng cả phòng voice!'
+    'Công chúa {name} vừa ghé phòng, cả hội trật tự ngay!',
+    '{name} vừa bước vào kênh, không khí bỗng sang hẳn lên!'
   ],
   tomcuaochengaoso: [
-    'Ê anh em ơi, báo động đỏ, {name} lại ló mặt vào kênh đi {action} rồi!',
-    'Hí anh em, {name} {action} đã vào kênh, đề nghị anh em cất kỹ ví tiền!'
+    'Báo động đỏ, {name} lại ló mặt vào phòng, anh em cất kỹ ví tiền!',
+    '{name} vừa mò vào kênh, nghi là mới {action} xong!'
   ],
   clone12388: [
-    'Hí anh em, đại ca {name} {action} đã vào kênh, xếp hàng điểm danh!',
-    'Ê anh em, {name} đã xuất hiện, hôm nay có kèo {action} gì mới không?'
+    'Đại ca {name} vừa đổ bộ vào phòng, anh em xếp hàng điểm danh!',
+    '{name} vừa lên sóng, hôm nay có kèo gì cháy không sếp?'
   ],
   tank2072: [
-    'Hí anh em, {name} {action} đã vào kênh, chuẩn bị gánh team chưa đấy?',
-    'Hí anh em, trùm cuối {name} đã vào kênh, lên kèo thôi!'
+    '{name} vừa kéo ghế vào phòng, chuẩn bị gánh team chưa đấy?',
+    'Trùm cuối {name} đã có mặt, lên kèo thôi anh em!'
   ],
   dmt_: [
-    'Hí anh em, {name} {action} đã vào kênh, hứa hôm nay không tấu hài nhé!',
-    'Ê anh em, {name} đã vào kênh, không khí sắp mặn hơn nước biển rồi!'
+    '{name} vừa mò vào kênh, hứa hôm nay không tấu hài nhé!',
+    '{name} mới lên mic, phòng sắp mặn hơn nước biển rồi!'
   ],
   nhonbonsai: [
-    'Hí anh em, {name} {action} đã vào kênh, nhớ tưới cây chưa đấy?',
-    'Hí anh em, nghệ nhân {name} đã vào kênh, mời lên tiếng!'
+    'Nghệ nhân {name} vừa ghé phòng, nhớ tưới cây chưa đấy?',
+    '{name} vừa bỏ dở việc cắt tỉa cây để lên hóng biến!'
   ],
   kniviet6775: [
-    'Hí anh em, {name} {action} đã vào kênh, nghe mùi mì tôm thơm lừng cả phòng!',
-    'Ê anh em, {name} đã vào kênh, hôm nay ăn mì tôm trứng hay mì tôm không?'
+    '{name} vừa vào phòng, nghe mùi mì tôm thơm lừng cả kênh!',
+    '{name} mới lên sóng, hôm nay ăn mì tôm trứng hay mì tôm không?'
   ],
   hungviet3669: [
-    'Hí anh em, {name} {action} đã vào kênh, hôm nay có kèo gì ngon không?',
-    'Hí anh em, {name} đã có mặt tại phòng voice, anh em tiếp đón nồng nhiệt nào!'
+    '{name} vừa xuất hiện tại phòng voice, hôm nay có kèo gì thơm không?',
+    '{name} mới ghé phòng, anh em tiếp đón nồng nhiệt nào!'
   ],
   thmthm__: [
-    'Hí anh em, {name} {action} đã vào kênh, nghe tên thôi đã thấy uy tín rồi!',
-    'Ê anh em, {name} đã vào kênh, phòng voice vừa tăng thêm độ mặn!'
+    '{name} vừa lên mic, nghe tên thôi đã thấy uy tín rồi!',
+    '{name} mới vào kênh, độ mặn của phòng vừa tăng gấp đôi!'
   ],
   lime8468: [
-    'Hí anh em, {name} {action} đã vào kênh, tươi mát cả phòng voice!',
-    'Hí anh em, {name} đã vào kênh, chào mừng lên sóng!'
+    '{name} vừa ghé phòng, tươi mát cả cái kênh voice!',
+    '{name} vừa lên sóng, chào mừng nhập hội!'
   ],
   andynguyen1601: [
-    'Hí anh em, {name} {action} đã vào kênh, chào mừng về với bản làng!',
-    'Hí anh em, {name} đã vào kênh, sẵn sàng quẩy hết mình chưa?'
+    '{name} vừa trở về bản làng, sẵn sàng quẩy chưa?',
+    '{name} vừa hạ cánh xuống phòng, lên kèo thôi!'
   ],
   alextran5999: [
-    'Hí anh em, {name} {action} đã vào kênh, chào mừng về với bản làng!',
-    'Hí anh em, {name} đã vào kênh, sẵn sàng quẩy hết mình chưa?'
+    '{name} vừa trở về bản làng, sẵn sàng quẩy chưa?',
+    '{name} vừa hạ cánh xuống phòng, lên kèo thôi!'
   ],
   'null.zmins': [
-    'Hí anh em, {name} {action} đã vào kênh, nghe tên đã thấy buồn cười rồi!',
-    'Hí anh em, {name} đã vào kênh, mang tiếng cười tới cho anh em nào!'
+    '{name} vừa mò vào kênh, mang tiếng cười tới cho cả phòng nào!',
+    '{name} mới lên sóng, nghe tên đã thấy mùi tấu hài rồi!'
   ]
 };
 
@@ -98,9 +138,20 @@ const MIC_SPAM_THRESHOLD = 4;
 const MIC_SPAM_COOLDOWN_MS = 45_000;
 
 let lastActionIndex = -1;
+let lastJoinIndex = -1;
+let lastLeaveIndex = -1;
+let lastMoveIndex = -1;
 
 function pickRandom(list) {
   return list[Math.floor(Math.random() * list.length)];
+}
+
+function pickNonRepeating(list, lastIdx) {
+  if (!Array.isArray(list) || list.length === 0) return { item: '', idx: -1 };
+  if (list.length === 1) return { item: list[0], idx: 0 };
+  let idx = Math.floor(Math.random() * list.length);
+  if (idx === lastIdx) idx = (idx + 1) % list.length;
+  return { item: list[idx], idx };
 }
 
 function pickRandomAction(customActions) {
@@ -108,13 +159,9 @@ function pickRandomAction(customActions) {
     Array.isArray(customActions) && customActions.length > 0
       ? customActions
       : FUNNY_ACTIONS;
-  if (list.length === 1) return list[0];
-  let idx = Math.floor(Math.random() * list.length);
-  if (idx === lastActionIndex) {
-    idx = (idx + 1) % list.length;
-  }
-  lastActionIndex = idx;
-  return list[idx];
+  const res = pickNonRepeating(list, lastActionIndex);
+  lastActionIndex = res.idx;
+  return res.item;
 }
 
 function nameOf(member, state) {
@@ -165,41 +212,55 @@ function buildTimeAwareGreeting(spokenName, action, nowMs) {
 
   if (hour >= 0 && hour < 5) {
     return pickRandom([
-      'Hí anh em, ' + spokenName + ' đã vào kênh, giờ này chưa ngủ lại lên đây ' + action + ' à?',
-      'Ê anh em, ' + spokenName + ' đã vào kênh lúc nửa đêm, cú đêm không chịu đi ngủ à?'
+      spokenName + ' vừa mò lên voice lúc nửa đêm, giờ này chưa ngủ lại định ' + action + ' à?',
+      'Cú đêm ' + spokenName + ' vừa ló mặt vào phòng, mất ngủ hay mới đi tăng ba về đấy?'
     ]);
   }
   if (totalMin >= 5 * 60 && totalMin <= 8 * 60 + 30) {
-    return 'Hí anh em, ' + spokenName + ' đã vào kênh, sáng sớm tinh mơ đã lên voice ' + action + ' rồi à?';
+    return spokenName + ' vừa lên voice từ sáng sớm tinh mơ, dậy sớm hay là chưa ngủ đấy?';
   }
   if (totalMin >= 11 * 60 + 30 && totalMin <= 13 * 60) {
-    return 'Hí anh em, ' + spokenName + ' đã vào kênh, ăn cơm trưa chưa mà đã lên hóng?';
+    return spokenName + ' vừa ghé phòng, ăn cơm trưa chưa mà đã vội lên hóng biến?';
   }
   if (totalMin >= 18 * 60 && totalMin <= 19 * 60 + 30) {
-    return 'Hí anh em, ' + spokenName + ' đã vào kênh, ăn cơm tối chưa mà đã vội lên voice?';
+    return spokenName + ' vừa vào phòng, ăn cơm tối xong chưa mà đã trốn lên voice rồi?';
   }
 
   return null;
 }
 
 function buildJoinSpeech(member, spokenName, action) {
+  // 20% doc theo khung gio dac biet (dem khuya, sang som, gio an)
   const timeLine = buildTimeAwareGreeting(spokenName, action);
-  if (timeLine && Math.random() < 0.45) {
+  if (timeLine && Math.random() < 0.2) {
     return timeLine;
   }
 
+  // 20% doc loi chao VIP rieng (neu co)
   const key = memberKeyOf(member);
   const vipList = CUSTOM_VIP_GREETINGS[key];
-  if (vipList && vipList.length > 0 && Math.random() < 0.45) {
+  if (vipList && vipList.length > 0 && Math.random() < 0.2) {
     return pickRandom(vipList)
       .replace(/\{name\}/g, spokenName)
       .replace(/\{action\}/g, action);
   }
 
-  return pickRandom([
-    'Hí anh em, ' + spokenName + ' ' + action + ' đã vào kênh!',
-    spokenName + ' ' + action + ' đã vào kênh'
-  ]);
+  // 60-80% uu tien bo 12 cau VAO VOICE bua duyen 18+ moi!
+  const res = pickNonRepeating(JOIN_PHRASES, lastJoinIndex);
+  lastJoinIndex = res.idx;
+  return res.item.replace(/\{name\}/g, spokenName);
+}
+
+function buildLeaveSpeech(spokenName) {
+  const res = pickNonRepeating(LEAVE_PHRASES, lastLeaveIndex);
+  lastLeaveIndex = res.idx;
+  return res.item.replace(/\{name\}/g, spokenName);
+}
+
+function buildMoveSpeech(spokenName) {
+  const res = pickNonRepeating(MOVE_PHRASES, lastMoveIndex);
+  lastMoveIndex = res.idx;
+  return res.item.replace(/\{name\}/g, spokenName);
 }
 
 function displayName(state) {
@@ -251,14 +312,13 @@ function classify(oldState, newState, config, prefetchedMember) {
   if (oldId && !newId) {
     const userName = nameOf(member, oldState);
     const spokenName = spokenNameOf(member, oldState, config);
-    const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'leave',
       text: render(config.messages.leave, {
         user: userName,
         channel: channelName(oldState)
       }),
-      speechText: spokenName + ' ' + action + ' đã ao kênh',
+      speechText: buildLeaveSpeech(spokenName),
       channelObject: oldState.channel
     };
   }
@@ -267,7 +327,6 @@ function classify(oldState, newState, config, prefetchedMember) {
     if (!config.notifyOnMove) return null;
     const userName = nameOf(member, newState);
     const spokenName = spokenNameOf(member, newState, config);
-    const action = pickRandomAction(config.funnyActions);
     return {
       kind: 'move',
       text: render(config.messages.move, {
@@ -275,7 +334,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         from: channelName(oldState),
         to: channelName(newState)
       }),
-      speechText: spokenName + ' ' + action + ' đã chuyển kênh',
+      speechText: buildMoveSpeech(spokenName),
       channelObject: newState.channel
     };
   }
@@ -293,7 +352,7 @@ function classify(oldState, newState, config, prefetchedMember) {
         return {
           kind: 'stream',
           text: '📺 **' + userName + '** vừa bật stream trong kênh **' + channelName(newState) + '**',
-          speechText: 'Hí anh em, ' + spokenName + ' vừa bật stream, cả phòng vào xem ngay!',
+          speechText: spokenName + ' vừa bật chia sẻ màn hình, anh em vào soi ngay!',
           channelObject: newState.channel
         };
       }
@@ -307,7 +366,6 @@ function classify(oldState, newState, config, prefetchedMember) {
       const lastSpam = micSpamCooldowns.get(uid) || 0;
       if (history.length >= MIC_SPAM_THRESHOLD && now - lastSpam >= MIC_SPAM_COOLDOWN_MS) {
         micSpamCooldowns.set(uid, now);
-        micToggleHistory.set(uid, []);
         const userName = nameOf(member, newState);
         const spokenName = spokenNameOf(member, newState, config);
         return {
@@ -341,6 +399,9 @@ module.exports = {
   getVietnamTime,
   buildTimeAwareGreeting,
   FUNNY_ACTIONS,
+  JOIN_PHRASES,
+  LEAVE_PHRASES,
+  MOVE_PHRASES,
   CUSTOM_VOICE_NAMES,
   CUSTOM_VIP_GREETINGS
 };
