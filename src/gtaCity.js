@@ -23,6 +23,7 @@ const {
 } = require('discord.js');
 const store = require('./casinoStore');
 const { spokenNameOf } = require('./voiceLogic');
+const gtaKaraoke = require('./gtaKaraoke');
 
 const EPHEMERAL_FLAG = (MessageFlags && MessageFlags.Ephemeral) || 64;
 const GTA_CHANNEL_ID = process.env.GTA_CHANNEL_ID || '1580176833972936834'; // 🌆│hooti-city-gta
@@ -61,6 +62,7 @@ const FLEX_ITEMS = [
   { id: 'title_racer', name: '🏁 Danh hiệu "Vua Tốc Độ"', price: 100_000, title: '🏁 Vua Tốc Độ', desc: 'Gắn danh hiệu chất chơi lên hồ sơ /danhbac vi & /gta tuido' },
   { id: 'title_shark', name: '🦈 Danh hiệu "Cá Mập Hooti"', price: 120_000, title: '🦈 Cá Mập Hooti', desc: 'Khẳng định đẳng cấp săn kèo toàn server' },
   { id: 'title_boss', name: '👑 Danh hiệu "Trùm Vice City"', price: 150_000, title: '👑 Trùm Vice City', desc: 'Danh hiệu ông trùm quyền lực nhất Hooti City' },
+  { id: 'title_karaoke', name: '🎤 Danh hiệu "Ông Trùm Karaoke"', price: 180_000, title: '🎤 Ông Trùm Karaoke', desc: 'Khẳng định đẳng cấp chủ chuỗi Karaoke Tay Vịn khét tiếng nhất Vice City' },
   { id: 'ring_vip', name: '💍 Nhẫn Kim Cương GTA', price: 250_000, vipBadge: '💍 Nhẫn Kim Cương GTA', desc: 'Trang sức sưu tầm đẳng cấp tỷ phú' }
 ];
 
@@ -276,6 +278,28 @@ function buildGtaCommands() {
             o.setName('nguoi_bi_bat').setDescription('Chọn đồng đội muốn giải cứu (bỏ trống = tự bảo lãnh bản thân)').setRequired(false)
           )
       )
+      .addSubcommand((sc) =>
+        sc
+          .setName('karaoke')
+          .setDescription('🎤 Quán Karaoke Tay Vịn (Vice City): Mở quán, tuyển đào PR, nâng cấp VIP, mở tiệc & ghé quán!')
+          .addStringOption((o) =>
+            o
+              .setName('hanh_dong')
+              .setDescription('Chọn thao tác (mặc định: Quản lý quán của bạn)')
+              .setRequired(false)
+              .addChoices(
+                { name: '🎤 Quản lý Quán Karaoke của tôi', value: 'quanly' },
+                { name: '🍻 Ghé quán bạn bè (Đặt phòng VIP & Bo đào)', value: 'ghe' },
+                { name: '🏆 Bảng xếp hạng Ông Trùm Karaoke', value: 'top' }
+              )
+          )
+          .addUserOption((o) =>
+            o
+              .setName('chu_quan')
+              .setDescription('Chọn chủ quán bạn muốn ghé thăm / đặt phòng VIP')
+              .setRequired(false)
+          )
+      )
   ];
 }
 
@@ -291,12 +315,13 @@ function buildGtaLobbyPayload() {
     .setDescription(
       'Chào mừng tới **HOOTI CITY** — tiêu **Hooti Xu (`💶`)** kiếm được từ Sòng Bạc để sắm siêu xe, mở quán đẻ tiền, mua đồ Chợ Đen đi cướp và lập băng Cướp Ngân Hàng!\n\n' +
         '• 🛒 **`/gta shop`** — Mua **🚗 Siêu xe**, **🏠 Bất động sản sinh tiền/giờ**, **🔫 Đồ Chợ Đen**, **👑 Danh hiệu VIP**\n' +
+        '• 🎤 **`/gta karaoke`** — Mở **Quán Karaoke Tay Vịn (Vice City)**: tuyển đào PR & Má Mì, nâng cấp VIP, mở tiệc đêm & ghé quán bạn bè!\n' +
         '• 🎒 **`/gta tuido`** — Xem Gara xe, quán đang vận hành, kho đồ cướp/phòng thủ & Sao Truy Nã `⭐`\n' +
-        '• 💰 **`/gta thuhoach`** — Gom doanh thu thụ động từ các quán *(có cơ hội nổ x1.5 doanh thu!)*\n' +
+        '• 💰 **`/gta thuhoach`** — Gom toàn bộ doanh thu thụ động từ Bất động sản & Két Karaoke\n' +
         '• 🏎️ **`/gta duaxe @tên <cược>`** — Kéo xe trong Gara ra đua 1v1 PvP ăn tiền\n' +
         '• 🏦 **`/gta heist`** — Lập băng **2–4 người** Cướp Ngân Hàng Co-Op *(thua đi tù, cứu bằng `/gta vuotnguc`!)*'
     )
-    .setFooter({ text: 'Hooti City GTA 6 Mode • Dùng chung ví Hooti Xu với /danhbac' });
+    .setFooter({ text: 'Hooti City GTA Vice Edition • Dùng chung ví Hooti Xu với /danhbac' });
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('gta:lobby:shop:vehicles').setLabel('Mở Shop').setEmoji('🛒').setStyle(ButtonStyle.Primary),
@@ -306,7 +331,12 @@ function buildGtaLobbyPayload() {
     new ButtonBuilder().setCustomId('gta:lobby:bail').setLabel('Bảo Lãnh Tù').setEmoji('🚨').setStyle(ButtonStyle.Secondary)
   );
 
-  return { embeds: [embed], components: [row] };
+  const row2 = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('gta:lobby:karaoke').setLabel('Quán Karaoke Vice City').setEmoji('🎤').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId('gta:lobby:karaoketop').setLabel('Top Trùm Karaoke').setEmoji('🏆').setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row, row2] };
 }
 
 async function ensureGtaLobby(client, channelId = GTA_CHANNEL_ID) {
@@ -435,6 +465,10 @@ function buildInventoryPayload(guild, targetUser, isSelf) {
   const g = getGta(p);
   const activeVeh = getActiveVehicle(p);
   const harvest = calcPendingHarvest(p);
+  const krSummary = gtaKaraoke.getKaraokeSummaryLine(p);
+  const krObj = gtaKaraoke.getKaraoke(p);
+  const krVault = krObj.owned ? Math.floor(krObj.vault || 0) : 0;
+  const totalHarvestBtn = harvest.amount + krVault;
   const jail = isJailed(p);
   const now = Date.now();
 
@@ -504,6 +538,8 @@ function buildInventoryPayload(guild, targetUser, isSelf) {
         ' 💶/giờ`):**\n• ' +
         propList +
         (harvest.perHour > 0 ? '\n↳ 💰 **Đang chờ thu hoạch:** **`' + store.formatMoney(harvest.amount) + '`**' : '') +
+        '\n\n**🎤 Mô Hình Karaoke Tay Vịn (Vice City):**\n' +
+        (krSummary || '*(Chưa mở quán — gõ `/gta karaoke` để khai trương quán Karaoke đẻ tiền cực khủng!)*') +
         '\n\n**🔫 Kho Chợ Đen & Phòng Thủ:**\n' +
         (bmParts.length > 0 ? bmParts.join(' • ') : '*(Trống — mua đồ phòng thủ hoặc đi cướp tại `/gta shop`!)*')
     );
@@ -514,10 +550,11 @@ function buildInventoryPayload(guild, targetUser, isSelf) {
       new ActionRowBuilder().addComponents(
         new ButtonBuilder()
           .setCustomId('gta:lobby:thuhoach')
-          .setLabel('Thu hoạch (' + harvest.amount.toLocaleString('en-US') + ')')
+          .setLabel('Thu hoạch (' + totalHarvestBtn.toLocaleString('en-US') + ')')
           .setEmoji('💰')
           .setStyle(ButtonStyle.Success)
-          .setDisabled(harvest.amount < 10),
+          .setDisabled(totalHarvestBtn < 10),
+        new ButtonBuilder().setCustomId('gta:lobby:karaoke').setLabel('Quán Karaoke').setEmoji('🎤').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('gta:lobby:shop:vehicles').setLabel('Mở Shop').setEmoji('🛒').setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId('gta:lobby:heist').setLabel('Mở Heist').setEmoji('🏦').setStyle(ButtonStyle.Danger)
       )
@@ -537,52 +574,103 @@ async function runHarvest(interaction, ephemeral = false) {
   const p = store.getProfile(guild.id, user.id, user.username);
   const g = getGta(p);
   const info = calcPendingHarvest(p);
+  const k = gtaKaraoke.getKaraoke(p);
+  const krInfo = k.owned ? gtaKaraoke.accrueKaraokeVault(p) : { vault: 0, perHour: 0 };
 
-  if (info.perHour <= 0) {
+  if (info.perHour <= 0 && !k.owned) {
     return interaction.reply({
-      content: '🏠 Bạn chưa sở hữu bất động sản nào! Mở **`/gta shop`** → chọn **Bất động sản** để mua quán tự đẻ tiền mỗi giờ nhé.',
-      flags: EPHEMERAL_FLAG
-    });
-  }
-  if (info.amount < 10) {
-    return interaction.reply({
-      content: '⏳ Quán mới mở cửa thu chưa được bao nhiêu (`' + info.amount + ' 💶`), đợi thêm lát nữa rồi gom một thể nhé!',
+      content: '🏠 Bạn chưa sở hữu bất động sản hay quán Karaoke nào! Mở **`/gta shop`** hoặc **`/gta karaoke`** để bắt đầu đẻ tiền mỗi giờ nhé.',
       flags: EPHEMERAL_FLAG
     });
   }
 
-  // Su kien ngau nhien: 20% dong khach x1.5 doanh thu!
-  const lucky = Math.random() < 0.2;
-  const finalAmt = lucky ? Math.floor(info.amount * 1.5) : info.amount;
-  g.lastHarvestAt = Date.now();
-  p.cash += finalAmt;
+  const propReady = info.amount >= 10;
+  const krReady = k.owned && krInfo.vault >= 50;
+  if (!propReady && !krReady) {
+    return interaction.reply({
+      content:
+        '⏳ Doanh thu mới tích được ít quá (BĐS: `' +
+        info.amount +
+        ' 💶`' +
+        (k.owned ? ' • Két Karaoke: `' + krInfo.vault + ' 💶`' : '') +
+        '), đợi thêm lát nữa rồi gom một thể nhé!',
+      flags: EPHEMERAL_FLAG
+    });
+  }
+
+  let totalGain = 0;
+  const detailLines = [];
+  let anyLucky = false;
+
+  if (propReady) {
+    // Su kien ngau nhien: 20% dong khach x1.5 doanh thu!
+    const lucky = Math.random() < 0.2;
+    if (lucky) anyLucky = true;
+    const propAmt = lucky ? Math.floor(info.amount * 1.5) : info.amount;
+    g.lastHarvestAt = Date.now();
+    totalGain += propAmt;
+    detailLines.push(
+      '🏠 **Bất động sản (' +
+        g.properties.length +
+        ' cơ sở • `' +
+        info.perHour.toLocaleString('en-US') +
+        ' 💶/h`):** **`+' +
+        store.formatMoney(propAmt) +
+        '`**' +
+        (lucky ? ' 🔥 *(Đông khách x1.5!)*' : '')
+    );
+  }
+
+  if (krReady) {
+    const clubTitle = k.name || gtaKaraoke.getVenue(k.level).name;
+    let krAmt = krInfo.vault;
+    let krNote = '';
+    if (k.heat >= 75 && Math.random() < 0.25) {
+      const cut = Math.floor(krAmt * 0.15);
+      krAmt -= cut;
+      k.heat = Math.max(25, k.heat - 30);
+      krNote = ' *(⚠️ Heat cao bị trích phạt ' + store.formatMoney(cut) + ')*';
+    }
+    k.vault = 0;
+    k.totalEarned += krAmt;
+    totalGain += krAmt;
+    detailLines.push(
+      '🎤 **Két Karaoke "' +
+        clubTitle +
+        '" (`' +
+        krInfo.perHour.toLocaleString('en-US') +
+        ' 💶/h`):** **`+' +
+        store.formatMoney(krAmt) +
+        '`**' +
+        krNote
+    );
+  }
+
+  p.cash += totalGain;
   store.markDirty();
   store.postBalanceLog(
     interaction.client,
     guild,
     user,
-    finalAmt,
+    totalGain,
     0,
-    '🏠 Thu hoạch doanh thu Bất động sản' + (lucky ? ' (🔥 Đông khách x1.5!)' : ''),
+    '💰 Thu hoạch doanh thu Hooti City' + (anyLucky ? ' (🔥 x1.5!)' : ''),
     p
   );
 
   return interaction.reply({
     embeds: [
       new EmbedBuilder()
-        .setColor(lucky ? 0xffb800 : 0x57f287)
+        .setColor(anyLucky ? 0xffb800 : 0x57f287)
         .setTitle('💰 THU HOẠCH DOANH THU HOOTI CITY')
         .setDescription(
           '<@' +
             user.id +
-            '> vừa đi gom tiền từ **' +
-            g.properties.length +
-            ' cơ sở kinh doanh** (`' +
-            info.perHour.toLocaleString('en-US') +
-            ' 💶/giờ`):\n\n' +
-            (lucky
-              ? '🔥 **ĐÔNG KHÁCH ĐỘT BIẾN (x1.5)!** Hốt trọn **`+' + store.formatMoney(finalAmt) + '`**!\n'
-              : '💵 **Thu về:** **`+' + store.formatMoney(finalAmt) + '`**!\n') +
+            '> vừa đi gom tiền từ hệ thống kinh doanh:\n\n' +
+            detailLines.join('\n') +
+            '\n\n💵 **Tổng thu về:** **`+' +
+            store.formatMoney(totalGain) +
+            '`**\n' +
             '💶 **Ví tiền mặt hiện tại:** `' +
             store.formatMoney(p.cash) +
             '`'
@@ -893,6 +981,9 @@ async function handleGtaSlash(interaction, ctx) {
   if (sub === 'vuotnguc') {
     return runPrisonBreak(interaction, interaction.options.getUser('nguoi_bi_bat'), false);
   }
+  if (sub === 'karaoke') {
+    return gtaKaraoke.handleKaraokeSlash(interaction, ctx, { isJailed, maybeVoiceAnnounce });
+  }
 }
 
 async function handleInteraction(interaction, ctx) {
@@ -901,6 +992,11 @@ async function handleInteraction(interaction, ctx) {
   const user = interaction.user;
 
   try {
+    // 0. KARAOKE TAY VIN (VICE CITY) INTERACTIONS
+    if (cid.startsWith('gta:kr:')) {
+      return gtaKaraoke.handleKaraokeInteraction(interaction, ctx, { isJailed, maybeVoiceAnnounce });
+    }
+
     // 1. LOBBY SHORTCUT BUTTONS
     if (interaction.isButton() && cid.startsWith('gta:lobby:')) {
       const rest = cid.slice('gta:lobby:'.length);
@@ -919,6 +1015,12 @@ async function handleInteraction(interaction, ctx) {
       }
       if (rest === 'bail') {
         return runPrisonBreak(interaction, user, true);
+      }
+      if (rest === 'karaoke') {
+        return interaction.reply({ ...gtaKaraoke.buildDashboardPayload(guild, user, true), flags: EPHEMERAL_FLAG });
+      }
+      if (rest === 'karaoketop') {
+        return interaction.reply({ ...gtaKaraoke.buildTopClubsPayload(guild), flags: EPHEMERAL_FLAG });
       }
       return;
     }
@@ -1321,6 +1423,7 @@ module.exports = {
   FLEX_ITEMS,
   getGta,
   getActiveVehicle,
+  getKaraokeSummaryLine: gtaKaraoke.getKaraokeSummaryLine,
   isJailed,
   buildGtaCommands,
   buildGtaLobbyPayload,

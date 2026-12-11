@@ -441,7 +441,7 @@ function buildLobbyPayload(guildId) {
         '`** *(tích lũy liên tục từ Nổ Hũ & Vé Số)*\n\n' +
         '**💵 Kinh tế & Cày Xu — Gom gọn trong 1 lệnh `/danhbac`**\n' +
         '`/danhbac vi` • `/danhbac kiemtien` • `/danhbac bank` *(gửi/rút + lãi suất biến động)* • `/danhbac cuop` • `/danhbac chuyenxu` • `/danhbac topgiau`\n' +
-        '🌆 **Tiêu xu kiểu GTA 6 tại <#1580176833972936834>:** `/gta shop` • `/gta tuido` • `/gta duaxe` • `/gta heist` • 🛡️ Mod: `/chinhxu`\n\n' +
+        '🌆 **Tiêu xu kiểu GTA Vice City tại <#1580176833972936834>:** `/gta shop` • `/gta karaoke` • `/gta tuido` • `/gta duaxe` • `/gta heist` • 🛡️ Mod: `/chinhxu`\n\n' +
         '**🎮 11 Trò Chơi Nâng Cấp (Bấm nút bên dưới hoặc gõ `/danhbac <tên_trò>`)**\n' +
         '🎲 **Tài Xỉu** (`x2 / Bão x15`) • 🦀 **Bầu Cua** (`x2–x4`) • 🃏 **Xì Dách 21** (`Rút/Dằn/Gấp đôi`)\n' +
         '💣 **Dò Mìn 3×3** (`Cash Out`) • 🎴 **Baccarat** (`Cái/Con/Hòa x8`) • 🎰 **Nổ Hũ Jackpot**\n' +
@@ -518,9 +518,11 @@ function buildWalletEmbed(guild, targetUser, isSelf) {
   store.accrueUserInterest(guild.id, p);
   const gInfo = gtaCity.getGta(p);
   const gVeh = gtaCity.getActiveVehicle(p);
+  const gKaraoke = gtaCity.getKaraokeSummaryLine(p);
   const gLine =
     (gInfo.activeTitle ? '\n🏷️ **Danh hiệu GTA:** **' + gInfo.activeTitle + '**' : '') +
-    (gVeh ? '\n🚘 **Xe đang lái:** `' + gVeh.name + '` *(⚡' + gVeh.speed + ')*' : '');
+    (gVeh ? '\n🚘 **Xe đang lái:** `' + gVeh.name + '` *(⚡' + gVeh.speed + ')*' : '') +
+    (gKaraoke ? '\n' + gKaraoke : '');
   const market = store.getBankMarket(guild.id);
   const estDaily = Math.floor(store.estimateDailyInterest(p.bank, market.ratePct));
   const pendingWhole = Math.floor(p.pendingInterest || 0);
